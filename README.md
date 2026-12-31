@@ -148,3 +148,11 @@ Conecta una placa `ESP32-S3-N16R8` al puerto USB de la IC-7300 MK1 con [LINCE-73
 ## Licencia / License
 
 GPL-3.0-only. Basado en ESP-IDF y CherryUSB.
+
+---
+
+## Créditos y Agradecimientos / Acknowledgements
+
+- **[ShackCore (`F1FQN/shackcore-headless`)](https://github.com/F1FQN/shackcore-headless)** ([shackcore.eu](https://shackcore.eu/en/)) — Inspiración estética y funcional para la cabina **ShackCore Desk**, los vúmetros analógicos dobles (**Dual VU**) y la disposición ergonómica de control WebSDR.
+- **[LINCE-7300](https://github.com/EA2OY/LINCE-7300)** y **[OmniShack](https://github.com/EA2OY/OmniShack)** — Ecosistema base de firmware, protocolos `LINCE-BUS` y puente UDP.
+- **CherryUSB** & **ESP-IDF** — Pila USB Host (CP2102, PCM2901 UAC1, HID y USB-Ethernet) sobre `ESP32-S3-N16R8`.
