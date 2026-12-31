@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-/* Órdenes LINCE-BUS NET (0x50..0x56) iniciadas por la radio (0x94 -> 0xE8) */
+/* Órdenes LINCE-BUS NET (0x50..0x56) y CFG Gestor ESP32 (0x60..0x66) */
 enum {
     LB_ORD_NET_STATUS    = 0x50,
     LB_ORD_NET_HTTP_REQ  = 0x51,
@@ -23,6 +23,14 @@ enum {
     LB_ORD_NET_TCP_SEND  = 0x54,
     LB_ORD_NET_TCP_RECV  = 0x55,
     LB_ORD_NET_TCP_CLOSE = 0x56,
+
+    LB_ORD_CFG_SUMMARY   = 0x60,
+    LB_ORD_CFG_SCAN_GO   = 0x61,
+    LB_ORD_CFG_SCAN_GET  = 0x62,
+    LB_ORD_CFG_SAVED_GET = 0x63,
+    LB_ORD_CFG_WIFI_SAVE = 0x64,
+    LB_ORD_CFG_WIFI_DEL  = 0x65,
+    LB_ORD_CFG_SET_OPT   = 0x66,
 };
 
 typedef struct {

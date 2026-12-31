@@ -1459,8 +1459,38 @@ tr.click-row.sel{background:var(--acc-dim);outline:1px solid var(--acc)}
  </div>
  </div>
 
+ <div class="cfg-group">
+ <div class="cfg-group-title">6. Red WiFi (AP / STA / AP+STA), Escáner y Redes Guardadas (hasta 6 en NVS)</div>
+ <div class="cfg-row">
+ <span class="cfg-lbl">Modo WiFi:</span>
+ <select id="cfgWifiMode" class="sm">
+ <option value="3">AP + STA (Recomendado)</option>
+ <option value="1">Solo STA (con Fallback AP)</option>
+ <option value="2">Solo AP (LINCE-7300-AP)</option>
+ <option value="0">WiFi OFF (Solo USB/Eth)</option>
+ </select>
+ <button class="sm primary" onclick="saveWifiMode()">Aplicar Modo</button>
+ </div>
+ <div class="cfg-row">
+ <span class="cfg-lbl">Clave AP (≥8):</span>
+ <input id="cfgApPass" type="password" placeholder="Defecto: 12345678" style="width:145px">
+ <button class="sm" onclick="saveApPass()">Guardar Clave AP</button>
+ </div>
+ <div class="cfg-row">
+ <span class="cfg-lbl">Añadir WiFi:</span>
+ <select id="selWifiScan" class="sm" style="max-width:165px" onchange="if(this.value)$('cfgAddSsid').value=this.value"><option value="">-- Escanea redes --</option></select>
+ <button class="sm" onclick="scanWifiWeb()">🔍 Escanear</button>
+ </div>
+ <div class="cfg-row">
+ <input id="cfgAddSsid" placeholder="SSID WiFi" style="width:135px">
+ <input id="cfgAddPass" type="password" placeholder="Contraseña WiFi" style="width:135px">
+ <button class="sm ok-b" onclick="addSavedWifi()">➕ Guardar y Conectar</button>
+ </div>
+ <div id="boxWifiSaved" class="ctrl-row" style="margin-top:5px"></div>
+ </div>
+
  <div class="cfg-group" style="margin-bottom:0">
- <div class="cfg-group-title">6. Locator SITIO (0x32) y Seguridad de Sesión Web</div>
+ <div class="cfg-group-title">7. Locator SITIO (0x32) y Seguridad de Sesión Web</div>
  <div class="cfg-row">
  <span class="cfg-lbl">Locator LINCE:</span>
  <input id="cfgLocator" class="mono" value="IN80DJ" maxlength="6" style="width:86px" oninput="syncQthLocator(this.value)">
@@ -4744,6 +4774,47 @@ async function pushSitioLocator() {
   syncQthLocator(loc);
   const r = await apiPost('/api/config', { locator: loc });
   if (r.ok) toast(`Locator ${loc} enviado a LINCE-7300 (SITIO 0x32)`);
+}
+async function saveWifiMode() {
+  const r = await apiPost('/api/wifi/config', { mode: Number($('cfgWifiMode').value) });
+  if (r.ok) toast('Modo WiFi actualizado en NVS');
+}
+async function saveApPass() {
+  const p = $('cfgApPass').value;
+  if (p.length < 8) { toast('WPA2-PSK exige mínimo 8 caracteres'); return; }
+  const r = await apiPost('/api/wifi/config', { ap_pass: p });
+  if (r.ok) { $('cfgApPass').value = ''; toast('Clave del AP LINCE-7300-AP guardada en NVS'); }
+}
+async function scanWifiWeb() {
+  toast('🔍 Escaneando redes WiFi...');
+  try {
+    const j = await apiGet('/api/wifi/scan');
+    if (j.ok && Array.isArray(j.aps)) {
+      $('selWifiScan').innerHTML = '<option value="">-- Elige red (' + j.aps.length + ') --</option>' +
+        j.aps.map(a => `<option value="${a.ssid}">${a.ssid} (${a.rssi} dBm · ch${a.ch})</option>`).join('');
+      toast(`Encontradas ${j.aps.length} redes WiFi`);
+    }
+  } catch (e) {}
+}
+async function refreshSavedWifi() {
+  try {
+    const j = await apiGet('/api/wifi/saved');
+    if (j.ok && Array.isArray(j.saved) && $('boxWifiSaved')) {
+      $('boxWifiSaved').innerHTML = j.saved.length
+        ? j.saved.map((s, i) => `<span class="tag acc">${s} <a href="#" onclick="event.preventDefault();delSavedWifi(${i})" style="color:var(--err);text-decoration:none;margin-left:4px">✕</a></span>`).join('')
+        : '<span style="font-size:11px;color:var(--tx-dim)">Sin redes WiFi guardadas (AP activo en 192.168.4.1)</span>';
+    }
+  } catch (e) {}
+}
+async function addSavedWifi() {
+  const ssid = $('cfgAddSsid').value.trim(), pass = $('cfgAddPass').value;
+  if (!ssid) { toast('Escribe o selecciona un SSID'); return; }
+  const r = await apiPost('/api/wifi/config', { add_ssid: ssid, add_pass: pass });
+  if (r.ok) { $('cfgAddSsid').value = ''; $('cfgAddPass').value = ''; toast(`WiFi '${ssid}' guardada y conectando...`); refreshSavedWifi(); }
+}
+async function delSavedWifi(idx) {
+  const r = await apiPost('/api/wifi/config', { del_idx: idx });
+  if (r.ok) { toast('Red WiFi eliminada'); refreshSavedWifi(); }
 }
 async function changeWebPassword() {
   const pw = $('cfgNewPass').value;

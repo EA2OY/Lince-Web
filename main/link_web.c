@@ -511,11 +511,16 @@ static esp_err_t h_status(httpd_req_t *req)
 
     cJSON *wf = cJSON_AddObjectToObject(r, "wifi");
     cJSON_AddBoolToObject(wf, "conn", wst.connected);
+    cJSON_AddBoolToObject(wf, "ap", wst.ap_active);
+    cJSON_AddNumberToObject(wf, "mode", (int)wst.mode);
     cJSON_AddStringToObject(wf, "ssid", wst.ssid);
     cJSON_AddStringToObject(wf, "ip", wst.ip);
     cJSON_AddStringToObject(wf, "gw", wst.gw);
+    cJSON_AddStringToObject(wf, "ap_ssid", wst.ap_ssid);
+    cJSON_AddStringToObject(wf, "ap_ip", wst.ap_ip);
     cJSON_AddNumberToObject(wf, "rssi", wst.rssi);
     cJSON_AddNumberToObject(wf, "ch", wst.channel);
+    cJSON_AddNumberToObject(wf, "saved_n", wst.saved_count);
 
     cJSON *sc = cJSON_AddObjectToObject(r, "scope");
     cJSON_AddBoolToObject(sc, "en", sst.enabled);
@@ -1658,6 +1663,66 @@ static esp_err_t h_tx_ptt(httpd_req_t *req)
     return send_json_obj(req, res);
 }
 
+/* ---- GET /api/wifi/scan, GET /api/wifi/saved, POST /api/wifi/config ---- */
+static esp_err_t h_wifi_scan(httpd_req_t *req)
+{
+    if (!check_auth(req)) return ESP_OK;
+    link_wifi_scan_item_t items[LINK_WIFI_MAX_SCAN];
+    int n = link_wifi_scan_sync(items, LINK_WIFI_MAX_SCAN);
+    cJSON *res = cJSON_CreateObject();
+    cJSON_AddBoolToObject(res, "ok", true);
+    cJSON *arr = cJSON_AddArrayToObject(res, "aps");
+    for (int i = 0; i < n; i++) {
+        cJSON *it = cJSON_CreateObject();
+        cJSON_AddStringToObject(it, "ssid", items[i].ssid);
+        cJSON_AddNumberToObject(it, "rssi", items[i].rssi);
+        cJSON_AddNumberToObject(it, "ch", items[i].ch);
+        cJSON_AddBoolToObject(it, "auth", items[i].auth != 0);
+        cJSON_AddItemToArray(arr, it);
+    }
+    return send_json_obj(req, res);
+}
+
+static esp_err_t h_wifi_saved(httpd_req_t *req)
+{
+    if (!check_auth(req)) return ESP_OK;
+    char ssids[LINK_WIFI_MAX_SAVED][33];
+    int n = link_wifi_get_saved_list(ssids);
+    cJSON *res = cJSON_CreateObject();
+    cJSON_AddBoolToObject(res, "ok", true);
+    cJSON *arr = cJSON_AddArrayToObject(res, "saved");
+    for (int i = 0; i < n; i++) cJSON_AddItemToArray(arr, cJSON_CreateString(ssids[i]));
+    return send_json_obj(req, res);
+}
+
+static esp_err_t h_wifi_config(httpd_req_t *req)
+{
+    if (!check_auth(req)) return ESP_OK;
+    cJSON *j = read_json_body(req);
+    cJSON *res = cJSON_CreateObject();
+    bool ok = false;
+    if (j) {
+        const cJSON *v;
+        if ((v = cJSON_GetObjectItem(j, "mode")) && cJSON_IsNumber(v)) {
+            ok = (link_wifi_set_mode((link_wifi_mode_t)v->valueint) == ESP_OK);
+        }
+        if ((v = cJSON_GetObjectItem(j, "ap_pass")) && cJSON_IsString(v)) {
+            const cJSON *js = cJSON_GetObjectItem(j, "ap_ssid");
+            ok = (link_wifi_set_ap_config(cJSON_IsString(js) ? js->valuestring : NULL, v->valuestring) == ESP_OK);
+        }
+        if ((v = cJSON_GetObjectItem(j, "add_ssid")) && cJSON_IsString(v)) {
+            const cJSON *jp = cJSON_GetObjectItem(j, "add_pass");
+            ok = (link_wifi_save_network(v->valuestring, cJSON_IsString(jp) ? jp->valuestring : "") == ESP_OK);
+        }
+        if ((v = cJSON_GetObjectItem(j, "del_idx")) && cJSON_IsNumber(v)) {
+            ok = (link_wifi_delete_network(v->valueint) == ESP_OK);
+        }
+        cJSON_Delete(j);
+    }
+    cJSON_AddBoolToObject(res, "ok", ok);
+    return send_json_obj(req, res);
+}
+
 /* ---- POST /api/net/test (Prueba puente HTTPS + Reader del ESP32-S3 para LINCE-7300) ---- */
 static esp_err_t h_net_test(httpd_req_t *req)
 {
@@ -1736,7 +1801,7 @@ esp_err_t link_web_init(void)
     link_audio_register_rx_cb(on_audio_rx_frame);
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 32;
+    cfg.max_uri_handlers = 36;
     cfg.max_open_sockets = 8;
     cfg.stack_size       = 8192;
     cfg.core_id          = 0;
@@ -1776,6 +1841,9 @@ esp_err_t link_web_init(void)
         { "/api/tx/arm",           HTTP_POST, h_tx_arm,           NULL, false, false, NULL },
         { "/api/tx/ptt",           HTTP_POST, h_tx_ptt,           NULL, false, false, NULL },
         { "/api/net/test",         HTTP_POST, h_net_test,         NULL, false, false, NULL },
+        { "/api/wifi/scan",        HTTP_GET,  h_wifi_scan,        NULL, false, false, NULL },
+        { "/api/wifi/saved",       HTTP_GET,  h_wifi_saved,       NULL, false, false, NULL },
+        { "/api/wifi/config",      HTTP_POST, h_wifi_config,      NULL, false, false, NULL },
         { "/api/cli",              HTTP_POST, h_cli,              NULL, false, false, NULL },
         { "/api/config",           HTTP_POST, h_config,           NULL, false, false, NULL },
         { "/ws",                   HTTP_GET,  h_ws,               NULL, true,  false, NULL },

@@ -10,8 +10,13 @@
  */
 #include "link_net.h"
 #include "link_wifi.h"
+#include "link_eth.h"
+#include "link_audio.h"
+#include "link_hid.h"
+#include "link_web.h"
 #include "link_transport.h"
 #include "lincebus_client.h"
+#include "esp_system.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -322,7 +327,9 @@ bool link_net_handle_bus_frame(const uint8_t *f, int len)
     }
     if (k < 4 || lb_crc8(b, k) != 0) return false;
     uint8_t ord = b[0], seq = b[1], dlen = b[2];
-    if (ord < LB_ORD_NET_STATUS || ord > LB_ORD_NET_TCP_CLOSE || 3 + dlen + 1 != k) return false;
+    bool is_net = (ord >= LB_ORD_NET_STATUS && ord <= LB_ORD_NET_TCP_CLOSE);
+    bool is_cfg = (ord >= LB_ORD_CFG_SUMMARY && ord <= LB_ORD_CFG_SET_OPT);
+    if ((!is_net && !is_cfg) || 3 + dlen + 1 != k) return false;
 
     const uint8_t *d = b + 3;
     s_st.bus_frames++;
@@ -477,6 +484,97 @@ bool link_net_handle_bus_frame(const uint8_t *f, int len)
             s_tcp[d[0]].open = false;
         }
         rsp[0] = LB_ST_OK;
+        send_net_reply(ord, seq, rsp, 1);
+        return true;
+    }
+    case LB_ORD_CFG_SUMMARY: {
+        link_wifi_status_t wst; link_wifi_get_status(&wst);
+        link_eth_status_t  est; link_eth_get_status(&est);
+        link_audio_status_t ast; link_audio_get_status(&ast);
+        link_hid_status_t  hst; link_hid_get_status(&hst);
+        uint8_t fl = (wst.connected ? 0x01 : 0) | (wst.ap_active ? 0x02 : 0) |
+                     (est.link_up ? 0x04 : 0) | (s_st.internet_ok ? 0x08 : 0) |
+                     (ast.rx_streaming ? 0x10 : 0) | (hst.enabled ? 0x20 : 0);
+        uint32_t wip = wst.connected ? inet_addr(wst.ip) : 0;
+        uint32_t eip = est.ip[0] ? inet_addr(est.ip) : 0;
+        uint32_t aip = wst.ap_active ? inet_addr(wst.ap_ip) : 0;
+        rsp[0] = LB_ST_OK;
+        rsp[1] = (uint8_t)wst.mode;
+        rsp[2] = fl;
+        rsp[3] = (uint8_t)(int8_t)wst.rssi;
+        rsp[4] = wst.saved_count;
+        memcpy(rsp + 5, &wip, 4);
+        memcpy(rsp + 9, &eip, 4);
+        memcpy(rsp + 13, &aip, 4);
+        rsp[17] = hst.mouse_sens;
+        rsp[18] = (uint8_t)hst.layout;
+        send_net_reply(ord, seq, rsp, 19);
+        return true;
+    }
+    case LB_ORD_CFG_SCAN_GO: {
+        int n = link_wifi_scan_sync(NULL, 0);
+        rsp[0] = LB_ST_OK;
+        rsp[1] = (uint8_t)(n > 16 ? 16 : n);
+        send_net_reply(ord, seq, rsp, 2);
+        return true;
+    }
+    case LB_ORD_CFG_SCAN_GET: {
+        link_wifi_scan_item_t items[LINK_WIFI_MAX_SCAN];
+        int n = link_wifi_get_last_scan(items, LINK_WIFI_MAX_SCAN);
+        uint8_t idx = dlen >= 1 ? d[0] : 0;
+        if (idx >= n) { rsp[0] = LB_ST_EOF; send_net_reply(ord, seq, rsp, 1); return true; }
+        size_t sl = strlen(items[idx].ssid); if (sl > 32) sl = 32;
+        rsp[0] = LB_ST_OK;
+        rsp[1] = (uint8_t)items[idx].rssi;
+        rsp[2] = items[idx].ch;
+        rsp[3] = items[idx].auth;
+        memcpy(rsp + 4, items[idx].ssid, sl);
+        send_net_reply(ord, seq, rsp, 4 + (int)sl);
+        return true;
+    }
+    case LB_ORD_CFG_SAVED_GET: {
+        char ssids[LINK_WIFI_MAX_SAVED][33];
+        int n = link_wifi_get_saved_list(ssids);
+        uint8_t idx = dlen >= 1 ? d[0] : 0;
+        if (idx >= n) { rsp[0] = LB_ST_EOF; rsp[1] = (uint8_t)n; send_net_reply(ord, seq, rsp, 2); return true; }
+        size_t sl = strlen(ssids[idx]); if (sl > 32) sl = 32;
+        rsp[0] = LB_ST_OK;
+        rsp[1] = (uint8_t)n;
+        memcpy(rsp + 2, ssids[idx], sl);
+        send_net_reply(ord, seq, rsp, 2 + (int)sl);
+        return true;
+    }
+    case LB_ORD_CFG_WIFI_SAVE: {
+        /* [ssid_len, ssid..., pass...] */
+        if (dlen < 2 || d[0] == 0 || d[0] > 32 || 1 + d[0] > dlen) { rsp[0] = LB_ST_BAD; send_net_reply(ord, seq, rsp, 1); return true; }
+        char ssid[33] = {0}, pass[65] = {0};
+        uint8_t sl = d[0];
+        uint8_t pl = (uint8_t)(dlen - 1 - sl); if (pl > 64) pl = 64;
+        memcpy(ssid, d + 1, sl);
+        if (pl > 0) memcpy(pass, d + 1 + sl, pl);
+        rsp[0] = (link_wifi_save_network(ssid, pass) == ESP_OK) ? LB_ST_OK : LB_ST_ERR;
+        send_net_reply(ord, seq, rsp, 1);
+        return true;
+    }
+    case LB_ORD_CFG_WIFI_DEL: {
+        if (dlen < 1) { rsp[0] = LB_ST_BAD; send_net_reply(ord, seq, rsp, 1); return true; }
+        rsp[0] = (link_wifi_delete_network(d[0]) == ESP_OK) ? LB_ST_OK : LB_ST_ERR;
+        send_net_reply(ord, seq, rsp, 1);
+        return true;
+    }
+    case LB_ORD_CFG_SET_OPT: {
+        if (dlen < 1) { rsp[0] = LB_ST_BAD; send_net_reply(ord, seq, rsp, 1); return true; }
+        uint8_t opt = d[0];
+        esp_err_t er = ESP_OK;
+        if (opt == 0 && dlen >= 2) er = link_wifi_set_mode((link_wifi_mode_t)d[1]);
+        else if (opt == 1 && dlen >= 2) { char p[65] = {0}; memcpy(p, d + 1, dlen - 1 > 64 ? 64 : dlen - 1); er = link_wifi_set_ap_config(NULL, p); }
+        else if (opt == 2 && dlen >= 2) link_hid_set_enabled(d[1] != 0);
+        else if (opt == 3 && dlen >= 2) link_hid_set_sens(d[1]);
+        else if (opt == 4 && dlen >= 2) link_hid_set_layout(d[1] ? HID_LAYOUT_EN : HID_LAYOUT_ES);
+        else if (opt == 5 && dlen >= 5) { char p[36] = {0}; memcpy(p, d + 1, dlen - 1 > 35 ? 35 : dlen - 1); er = link_web_set_password(p); }
+        else if (opt == 6) { rsp[0] = LB_ST_OK; send_net_reply(ord, seq, rsp, 1); vTaskDelay(pdMS_TO_TICKS(150)); esp_restart(); return true; }
+        else er = ESP_ERR_INVALID_ARG;
+        rsp[0] = (er == ESP_OK) ? LB_ST_OK : LB_ST_ERR;
         send_net_reply(ord, seq, rsp, 1);
         return true;
     }
