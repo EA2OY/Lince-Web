@@ -16,11 +16,13 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "nvs.h"
 #include "lwip/sockets.h"
 
 static const char *TAG = "LINK_REM";
+#define NVS_REM_NS "lincermt"
 
-static link_remote_status_t s_st = { .enabled = true };
+static link_remote_status_t s_st = { .enabled = true, .enabled_mask = LINK_REM_MASK_ALL };
 
 /* ---- 1. HAMLIB rigctld (TCP :4532) ---- */
 static const char *civ_to_hamlib_mode(uint8_t m, uint8_t data)
@@ -182,17 +184,27 @@ static void remote_tcp_task(void *arg)
         if (l_rig >= 0 && FD_ISSET(l_rig, &rfds)) {
             int n = accept(l_rig, NULL, NULL);
             if (n >= 0) {
-                if (c_rig >= 0) close(c_rig);
-                c_rig = n; rig_pos = 0; s_st.rigctld_client = true;
+                if (!(s_st.enabled_mask & LINK_REM_MASK_RIGCTLD)) {
+                    close(n);
+                } else {
+                    if (c_rig >= 0) close(c_rig);
+                    c_rig = n; rig_pos = 0; s_st.rigctld_client = true;
+                }
             }
         }
         if (l_civ >= 0 && FD_ISSET(l_civ, &rfds)) {
             int n = accept(l_civ, NULL, NULL);
             if (n >= 0) {
-                if (c_civ >= 0) close(c_civ);
-                c_civ = n; civ_pos = 0; s_st.civ_tcp_client = true;
+                if (!(s_st.enabled_mask & LINK_REM_MASK_CIV_TCP)) {
+                    close(n);
+                } else {
+                    if (c_civ >= 0) close(c_civ);
+                    c_civ = n; civ_pos = 0; s_st.civ_tcp_client = true;
+                }
             }
         }
+        if (c_rig >= 0 && !(s_st.enabled_mask & LINK_REM_MASK_RIGCTLD)) { close(c_rig); c_rig = -1; s_st.rigctld_client = false; }
+        if (c_civ >= 0 && !(s_st.enabled_mask & LINK_REM_MASK_CIV_TCP)) { close(c_civ); c_civ = -1; s_st.civ_tcp_client = false; }
         if (c_rig >= 0 && FD_ISSET(c_rig, &rfds)) {
             char rx[64];
             int r = recv(c_rig, rx, sizeof(rx), 0);
@@ -223,7 +235,10 @@ static void remote_tcp_task(void *arg)
                         if (civ_pos >= 6 && civ_buf[0] == 0xFE && civ_buf[1] == 0xFE) {
                             s_st.civ_tcp_frames++;
                             uint8_t rsp[96];
-                            if (!link_civ_is_tx_blocked(civ_buf, civ_pos) && link_bus_lock(300)) {
+                            if (link_civ_is_tx_blocked(civ_buf, civ_pos)) {
+                                const uint8_t ng[6] = { 0xFE, 0xFE, 0xE0, 0x94, 0xFA, 0xFD };
+                                send(c_civ, ng, sizeof(ng), 0);
+                            } else if (link_bus_lock(300)) {
                                 int n = link_civ_exchange(civ_buf, civ_pos, rsp, sizeof(rsp), 250);
                                 link_bus_unlock();
                                 if (n > 0) send(c_civ, rsp, n, 0);
@@ -263,7 +278,7 @@ static void icom_lan_task(void *arg)
         struct sockaddr_in from; socklen_t flen = sizeof(from);
         if (FD_ISSET(fd_ctrl, &rfds)) {
             int n = recvfrom(fd_ctrl, rx, sizeof(rx), 0, (struct sockaddr *)&from, &flen);
-            if (n >= 16) {
+            if (n >= 16 && (s_st.enabled_mask & LINK_REM_MASK_ICOM_LAN)) {
                 s_st.icom_lan_pkts++;
                 s_st.icom_lan_client = true;
                 uint16_t ptype = (uint16_t)(rx[4] | ((uint16_t)rx[5] << 8));
@@ -287,7 +302,7 @@ static void icom_lan_task(void *arg)
         }
         if (FD_ISSET(fd_civ, &rfds)) {
             int n = recvfrom(fd_civ, rx, sizeof(rx), 0, (struct sockaddr *)&from, &flen);
-            if (n >= 27 && rx[16] == 0xC1) { /* Icom UDP CI-V data packet */
+            if (n >= 27 && rx[16] == 0xC1 && (s_st.enabled_mask & LINK_REM_MASK_ICOM_LAN)) { /* Icom UDP CI-V data packet */
                 s_st.icom_lan_pkts++;
                 uint16_t dlen = (uint16_t)(rx[17] | ((uint16_t)rx[18] << 8));
                 if (21 + dlen <= n && !link_civ_is_tx_blocked(rx + 21, dlen) && link_bus_lock(250)) {
@@ -311,11 +326,34 @@ static void icom_lan_task(void *arg)
 
 esp_err_t link_remote_init(void)
 {
+    nvs_handle_t h;
+    if (nvs_open(NVS_REM_NS, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t m = LINK_REM_MASK_ALL;
+        if (nvs_get_u8(h, "mask", &m) == ESP_OK) s_st.enabled_mask = (m & LINK_REM_MASK_ALL);
+        nvs_close(h);
+    }
+    s_st.enabled = (s_st.enabled_mask != 0);
     xTaskCreatePinnedToCore(remote_tcp_task, "rem_tcp", 4096, NULL, 3, NULL, 0);
     xTaskCreatePinnedToCore(icom_lan_task,   "icom_lan", 4096, NULL, 3, NULL, 0);
-    ESP_LOGI(TAG, "Protocolos remotos activos: Hamlib rigctld :%d | CI-V TCP :%d | Icom LAN UDP :%d/%d",
-             LINK_RIGCTLD_PORT, LINK_CIV_TCP_PORT, LINK_ICOM_CTRL_PORT, LINK_ICOM_CIV_PORT);
+    ESP_LOGI(TAG, "Protocolos remotos activos (mask=0x%02X): Hamlib rigctld :%d | CI-V TCP :%d | Icom LAN UDP :%d/%d",
+             s_st.enabled_mask, LINK_RIGCTLD_PORT, LINK_CIV_TCP_PORT, LINK_ICOM_CTRL_PORT, LINK_ICOM_CIV_PORT);
     return ESP_OK;
 }
 
 void link_remote_get_status(link_remote_status_t *out) { if (out) *out = s_st; }
+uint8_t link_remote_get_mask(void) { return s_st.enabled_mask; }
+
+esp_err_t link_remote_set_mask(uint8_t mask)
+{
+    s_st.enabled_mask = (mask & LINK_REM_MASK_ALL);
+    s_st.enabled = (s_st.enabled_mask != 0);
+    if (!(s_st.enabled_mask & LINK_REM_MASK_ICOM_LAN)) s_st.icom_lan_client = false;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_REM_NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        nvs_set_u8(h, "mask", s_st.enabled_mask);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    return err;
+}

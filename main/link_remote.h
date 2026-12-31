@@ -20,8 +20,14 @@ extern "C" {
 #define LINK_ICOM_CIV_PORT     50002
 #define LINK_ICOM_AUDIO_PORT   50003
 
+#define LINK_REM_MASK_RIGCTLD  0x01
+#define LINK_REM_MASK_CIV_TCP  0x02
+#define LINK_REM_MASK_ICOM_LAN 0x04
+#define LINK_REM_MASK_ALL      0x07
+
 typedef struct {
     bool     enabled;
+    uint8_t  enabled_mask;
     bool     rigctld_client;
     bool     civ_tcp_client;
     bool     icom_lan_client;
@@ -32,6 +38,8 @@ typedef struct {
 
 esp_err_t link_remote_init(void);
 void      link_remote_get_status(link_remote_status_t *out);
+uint8_t   link_remote_get_mask(void);
+esp_err_t link_remote_set_mask(uint8_t mask);
 
 #ifdef __cplusplus
 }

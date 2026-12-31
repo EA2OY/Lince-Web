@@ -609,6 +609,7 @@ static esp_err_t h_status(httpd_req_t *req)
     link_remote_get_status(&rmst);
     cJSON *rm = cJSON_AddObjectToObject(r, "remote");
     cJSON_AddBoolToObject(rm, "enabled", rmst.enabled);
+    cJSON_AddNumberToObject(rm, "mask", rmst.enabled_mask);
     cJSON_AddNumberToObject(rm, "rigctld_port", LINK_RIGCTLD_PORT);
     cJSON_AddNumberToObject(rm, "civ_tcp_port", LINK_CIV_TCP_PORT);
     cJSON_AddNumberToObject(rm, "icom_ctrl_port", LINK_ICOM_CTRL_PORT);

@@ -31,6 +31,7 @@ enum {
     LB_ORD_CFG_WIFI_SAVE = 0x64,
     LB_ORD_CFG_WIFI_DEL  = 0x65,
     LB_ORD_CFG_SET_OPT   = 0x66,
+    LB_ORD_CFG_REMOTE_GET = 0x67,
 };
 
 typedef struct {

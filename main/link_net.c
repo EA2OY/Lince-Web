@@ -11,6 +11,7 @@
 #include "link_net.h"
 #include "link_wifi.h"
 #include "link_eth.h"
+#include "link_remote.h"
 #include "link_audio.h"
 #include "link_hid.h"
 #include "link_web.h"
@@ -328,7 +329,7 @@ bool link_net_handle_bus_frame(const uint8_t *f, int len)
     if (k < 4 || lb_crc8(b, k) != 0) return false;
     uint8_t ord = b[0], seq = b[1], dlen = b[2];
     bool is_net = (ord >= LB_ORD_NET_STATUS && ord <= LB_ORD_NET_TCP_CLOSE);
-    bool is_cfg = (ord >= LB_ORD_CFG_SUMMARY && ord <= LB_ORD_CFG_SET_OPT);
+    bool is_cfg = (ord >= LB_ORD_CFG_SUMMARY && ord <= LB_ORD_CFG_REMOTE_GET);
     if ((!is_net && !is_cfg) || 3 + dlen + 1 != k) return false;
 
     const uint8_t *d = b + 3;
@@ -573,9 +574,21 @@ bool link_net_handle_bus_frame(const uint8_t *f, int len)
         else if (opt == 4 && dlen >= 2) link_hid_set_layout(d[1] ? HID_LAYOUT_EN : HID_LAYOUT_ES);
         else if (opt == 5 && dlen >= 5) { char p[36] = {0}; memcpy(p, d + 1, dlen - 1 > 35 ? 35 : dlen - 1); er = link_web_set_password(p); }
         else if (opt == 6) { rsp[0] = LB_ST_OK; send_net_reply(ord, seq, rsp, 1); vTaskDelay(pdMS_TO_TICKS(150)); esp_restart(); return true; }
+        else if (opt == 7 && dlen >= 2) er = link_remote_set_mask(d[1]);
         else er = ESP_ERR_INVALID_ARG;
         rsp[0] = (er == ESP_OK) ? LB_ST_OK : LB_ST_ERR;
         send_net_reply(ord, seq, rsp, 1);
+        return true;
+    }
+    case LB_ORD_CFG_REMOTE_GET: {
+        link_remote_status_t rm;
+        link_remote_get_status(&rm);
+        uint8_t cli_mask = (rm.rigctld_client ? 1 : 0) | (rm.civ_tcp_client ? 2 : 0) | (rm.icom_lan_client ? 4 : 0);
+        rsp[0] = LB_ST_OK;
+        rsp[1] = rm.enabled_mask;
+        rsp[2] = cli_mask;
+        rsp[3] = link_audio_is_tx_armed() ? 1 : 0;
+        send_net_reply(ord, seq, rsp, 4);
         return true;
     }
     default:
