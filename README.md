@@ -12,9 +12,31 @@
 [![Radio: Icom IC-7300 MK1](https://img.shields.io/badge/radio-Icom%20IC--7300%20MK1%20%2B%20LINCE-2ea44f)](#-qué-añade-lince-web-a-tu-ic-7300-mk1)
 [![Licencia GPL v3](https://img.shields.io/badge/licencia-GPL%20v3-blue)](LICENSE)
 
-[Funciones](#-qué-añade-lince-web-a-tu-ic-7300-mk1) · [Hardware](#-requisitos-de-hardware) · [Instalar](#-instalación-rápida-flasher-web) · [Configurar WiFi y Red](#-configuración-rápida-y-conexión-wifi) · [Seguridad RF](#-seguridad-rf) · [English](#-english-simplified-technical-english--asd-ste100)
+[Capturas](#-capturas-de-pantalla) · [Funciones](#-qué-añade-lince-web-a-tu-ic-7300-mk1) · [Hardware](#-requisitos-de-hardware) · [Instalar](#-instalación-rápida-flasher-web) · [Configurar WiFi y Red](#-configuración-rápida-y-conexión-wifi) · [Seguridad RF](#-seguridad-rf) · [English](#-english-simplified-technical-english--asd-ste100)
 
 </div>
+
+---
+
+## Capturas de pantalla
+
+### Cabinas y temas en vivo (espectro `0x27` 3DSS + cascada)
+
+| ★ ShackCore Desk (Dual VU + 3DSS) | Icom IC-7610 Glass |
+| :---: | :---: |
+| ![ShackCore Desk Dual VU](docs/screenshots/01-shackcore-desk-3dss.png) | ![Icom IC-7610 Glass](docs/screenshots/02-theme-ic7610-glass.png) |
+
+| Yaesu FTDX-101 / Aguja + Banderas DX | DX Cluster multi-fuente & Propagación NOAA |
+| :---: | :---: |
+| ![Yaesu FTDX-101](docs/screenshots/03-theme-yaesu-ftdx101.png) | ![DX Cluster y Propagación](docs/screenshots/04-dx-cluster-propagation.png) |
+
+| Suite Digital Web (15 modos) | Tarjeta SD & Libro de Guardia ADIF |
+| :---: | :---: |
+| ![Suite Digital](docs/screenshots/05-digital-modes-suite.png) | ![SD y Log ADIF](docs/screenshots/06-sd-logbook-adif.png) |
+
+| Toolkit, Consola CLI, WiFi AP/STA y Ajustes |
+| :---: |
+| ![Toolkit y Ajustes](docs/screenshots/07-settings-wifi-toolkit.png) |
 
 ---
 
@@ -34,6 +56,7 @@ Conecta una placa `ESP32-S3-N16R8` al puerto USB de la IC-7300 MK1 con [LINCE-73
 - **Periféricos USB HID para LINCE:** conecta ratón, teclado (ES/EN) y hasta 2 gamepads USB al hub para controlar las apps y juegos de LINCE.
 - **Puente de Internet `LINCE-BUS NET (0x50..0x56)`:** da acceso HTTP/HTTPS (con modo texto limpio *Reader* para mini navegador) y 2 sockets TCP/Telnet a las apps internas de la IC-7300 cuando el ESP32 tiene salida a Internet. Ver [especificación del protocolo](docs/specs/09-guia-lince-bus-ntp-e-internet-para-lince.md).
 - **Ethernet USB real (multi-chip):** conecta un cable RJ45 mediante un hub USB con Ethernet. Prioridad automática sobre WiFi con DHCP.
+- **Protocolos de control remoto estándar de la industria:** compatibles con software comercial y open source: **Hamlib `rigctld` (`TCP :4532`)** para WSJT-X, JTDX, FLDIGI, JS8Call, Log4OM, GridTracker y SDR++; **CI-V Raw TCP (`:4533`)** para N1MM+, OmniRig y HRD; y **Icom LAN UDP (`:50001/:50002`)** para wfview, RS-BA1 y SDR-Control. Todos respetan el bloqueo de seguridad RF.
 
 ---
 
@@ -106,6 +129,7 @@ Conecta una placa `ESP32-S3-N16R8` al puerto USB de la IC-7300 MK1 con [LINCE-73
 - **SD Logbook & NTP Sync:** Atomic ADIF writes to `LINCELOG.ADI` on the IC-7300 SD card (9 activation programs) and SNTP clock sync to the `:00` second (`±50 ms`).
 - **USB HID & Internet Bridge:** USB mouse, keyboard (ES/EN), and 2 gamepads for LINCE apps; `LINCE-BUS NET (0x50..0x56)` HTTPS/Reader/TCP Internet bridge for IC-7300 apps.
 - **Universal USB-Ethernet:** Native support for `ASIX AX88179/AX88178A`, `AX88772/B`, `Realtek RTL8152/8153`, `CDC-ECM`, `CDC-NCM`, and `RNDIS` with automatic DHCP.
+- **Industry-Standard Remote Control Protocols:** Built-in **Hamlib `rigctld` (`TCP :4532`)** for WSJT-X, JTDX, FLDIGI, JS8Call, Log4OM, GridTracker, and SDR++; **CI-V Raw TCP (`:4533`)** for N1MM+, OmniRig, and HRD; and **Icom LAN UDP (`:50001/:50002`)** for wfview, RS-BA1, and SDR-Control. All protocols enforce the RF TX safety interlock.
 
 ### Hardware Requirements
 - **Board:** `ESP32-S3-N16R8 DevKitC-1` (16 MB Flash, 8 MB Octal PSRAM, dual USB-C).
