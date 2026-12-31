@@ -1018,6 +1018,16 @@ tr.click-row.sel{background:var(--acc-dim);outline:1px solid var(--acc)}
  <button data-dm="FREEDV" onclick="setDigiMode('FREEDV')">FreeDV</button>
  </div>
 
+ <!-- Barra de Frecuencias / Bandas Estándar por Modo Digital + Auto-QSY -->
+ <div id="digiPresetBar" style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:6px 8px;margin-bottom:8px;background:rgba(12,20,34,.75);border:1px solid var(--bd);border-radius:6px;font-size:11px">
+ <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:var(--ac);font-weight:700;margin-right:4px" title="Al cambiar de modo digital, sintoniza automáticamente la frecuencia y modo de radio estándar de tu banda actual (puedes ajustar el VFO libremente después)">
+ <input type="checkbox" id="chkDigiAutoQsy" checked onchange="localStorage.setItem('lince_digi_aqsy',this.checked?'1':'0')"> Auto-QSY
+ </label>
+ <span id="lblDigiRigSpec" class="tag" style="font-size:10px">USB-D · FIL1</span>
+ <div id="digiBandPills" style="display:flex;gap:4px;flex-wrap:wrap;flex:1"></div>
+ <button id="btnDigiNtp" class="sm" style="display:none" onclick="syncRigClock(true)" title="Sincronizar reloj IC-7300 al segundo :00 exacto">🕒 Sync NTP</button>
+ </div>
+
  <div class="digi-grid">
  <!-- Izquierda: Cascada AF 0-3000 Hz + Decodificador / Tabla de Mensajes -->
  <div style="display:flex;flex-direction:column;gap:8px;min-width:0">
@@ -5454,7 +5464,69 @@ function feedDigiDemod(f32, rate) {
   }
 }
 
-function setDigiMode(m) {
+const DIGI_PRESETS = {
+  FT8:    { spec:'USB-D · FIL1 · 15s', sync:true, list:[['160m',1840000,'USB',1,1],['80m',3573000,'USB',1,1],['60m',5357000,'USB',1,1],['40m',7074000,'USB',1,1],['30m',10136000,'USB',1,1],['20m',14074000,'USB',1,1],['17m',18100000,'USB',1,1],['15m',21074000,'USB',1,1],['12m',24915000,'USB',1,1],['10m',28074000,'USB',1,1],['6m',50313000,'USB',1,1]] },
+  FT4:    { spec:'USB-D · FIL1 · 7.5s', sync:true, list:[['80m',3575000,'USB',1,1],['40m',7047500,'USB',1,1],['30m',10140000,'USB',1,1],['20m',14080000,'USB',1,1],['17m',18104000,'USB',1,1],['15m',21140000,'USB',1,1],['12m',24919000,'USB',1,1],['10m',28180000,'USB',1,1],['6m',50318000,'USB',1,1]] },
+  FT2:    { spec:'USB-D · FIL1 · 3.75s', sync:true, list:[['80m',3578000,'USB',1,1],['40m',7078000,'USB',1,1],['20m',14078000,'USB',1,1],['15m',21078000,'USB',1,1],['10m',28078000,'USB',1,1]] },
+  JS8:    { spec:'USB-D · FIL1 · 15s', sync:true, list:[['160m',1842000,'USB',1,1],['80m',3578000,'USB',1,1],['40m',7078000,'USB',1,1],['30m',10130000,'USB',1,1],['20m',14078000,'USB',1,1],['17m',18104000,'USB',1,1],['15m',21078000,'USB',1,1],['10m',28078000,'USB',1,1],['6m',50318000,'USB',1,1]] },
+  WSPR:   { spec:'USB-D · FIL1 · 120s', sync:true, list:[['160m',1836600,'USB',1,1],['80m',3568600,'USB',1,1],['60m',5287200,'USB',1,1],['40m',7038600,'USB',1,1],['30m',10138700,'USB',1,1],['20m',14095600,'USB',1,1],['17m',18104600,'USB',1,1],['15m',21094600,'USB',1,1],['12m',24924600,'USB',1,1],['10m',28124600,'USB',1,1],['6m',50293000,'USB',1,1]] },
+  LQ:     { spec:'USB-D · FIL1 · LINCE', sync:true, list:[['80m',3585000,'USB',1,1],['40m',7065000,'USB',1,1],['30m',10145000,'USB',1,1],['20m',14090000,'USB',1,1],['15m',21090000,'USB',1,1],['10m',28090000,'USB',1,1]] },
+  CW:     { spec:'CW · FIL2 · 500 Hz', sync:false, list:[['160m',1825000,'CW',2,0],['80m',3525000,'CW',2,0],['40m',7025000,'CW',2,0],['30m',10115000,'CW',2,0],['20m',14025000,'CW',2,0],['17m',18075000,'CW',2,0],['15m',21025000,'CW',2,0],['12m',24895000,'CW',2,0],['10m',28025000,'CW',2,0],['6m',50090000,'CW',2,0]] },
+  RTTY:   { spec:'RTTY · FIL2 · 170 Hz', sync:false, list:[['80m',3585000,'RTTY',2,0],['40m',7045000,'RTTY',2,0],['30m',10142000,'RTTY',2,0],['20m',14085000,'RTTY',2,0],['15m',21085000,'RTTY',2,0],['10m',28085000,'RTTY',2,0]] },
+  BPSK31: { spec:'USB-D · FIL1 · PSK', sync:false, list:[['80m',3580000,'USB',1,1],['40m',7070000,'USB',1,1],['30m',10142000,'USB',1,1],['20m',14070000,'USB',1,1],['17m',18100000,'USB',1,1],['15m',21070000,'USB',1,1],['10m',28120000,'USB',1,1]] },
+  HELL:   { spec:'USB-D · FIL1 · 122.5 Bd', sync:false, list:[['80m',3589000,'USB',1,1],['40m',7089000,'USB',1,1],['30m',10144000,'USB',1,1],['20m',14089000,'USB',1,1],['15m',21089000,'USB',1,1],['10m',28089000,'USB',1,1]] },
+  SSTV:   { spec:'SSB / WEFAX · FIL1', sync:false, list:[['80m',3730000,'LSB',1,0],['40m',7171000,'LSB',1,0],['20m',14230000,'USB',1,0],['15m',21340000,'USB',1,0],['10m',28680000,'USB',1,0],['WX 3.8',3855000,'USB',1,1],['WX 7.8',7880000,'USB',1,1],['WX 13.8',13882500,'USB',1,1]] },
+  NAVTEX: { spec:'USB-D · 518/490 kHz', sync:false, list:[['518 INTL',518000,'USB',1,1],['490 LOC',490000,'USB',1,1],['4209 HF',4209500,'USB',1,1]] },
+  APRS:   { spec:'USB-D / FM · 1200 Bd', sync:false, list:[['30m HF',10147600,'USB',1,1],['20m HF',14103000,'USB',1,1],['10m FM',29250000,'FM',1,0]] },
+  OLIVIA: { spec:'USB-D · FIL1 · 8/250', sync:false, list:[['80m',3582500,'USB',1,1],['40m',7041500,'USB',1,1],['20m',14107500,'USB',1,1],['15m',21107500,'USB',1,1],['10m',28125000,'USB',1,1]] },
+  FREEDV: { spec:'SSB-D · Digital Voice', sync:false, list:[['80m',3625000,'LSB',1,1],['40m',7177000,'LSB',1,1],['20m',14236000,'USB',1,1],['17m',18118000,'USB',1,1],['15m',21313000,'USB',1,1],['10m',28330000,'USB',1,1]] },
+};
+
+function currentBandName(hz) {
+  if (hz >= 1800000 && hz <= 2000000) return '160m';
+  if (hz >= 3500000 && hz <= 4000000) return '80m';
+  if (hz >= 5000000 && hz <= 5500000) return '60m';
+  if (hz >= 7000000 && hz <= 7300000) return '40m';
+  if (hz >= 10000000 && hz <= 10200000) return '30m';
+  if (hz >= 14000000 && hz <= 14400000) return '20m';
+  if (hz >= 18000000 && hz <= 18200000) return '17m';
+  if (hz >= 21000000 && hz <= 21500000) return '15m';
+  if (hz >= 24800000 && hz <= 25000000) return '12m';
+  if (hz >= 28000000 && hz <= 29700000) return '10m';
+  if (hz >= 50000000 && hz <= 54000000) return '6m';
+  return '';
+}
+
+function qsyDigiPreset(hz, mode, filt, data, lbl) {
+  api('/api/civ/qsy', { freq: hz, mode: mode, filt: filt, data: data }).then(r => {
+    if (r && r.ok) toast(`QSY ${digiMode} ${lbl}: ${(hz/1e6).toFixed(4)} MHz (${mode}${data?'-D':''})`);
+  });
+}
+
+function renderDigiPresets(m, autoTune) {
+  const cfg = DIGI_PRESETS[m] || DIGI_PRESETS.FT8;
+  const chk = $('chkDigiAutoQsy');
+  if (chk && localStorage.getItem('lince_digi_aqsy') === '0') chk.checked = false;
+  if ($('lblDigiRigSpec')) $('lblDigiRigSpec').textContent = cfg.spec;
+  if ($('btnDigiNtp')) $('btnDigiNtp').style.display = cfg.sync ? 'inline-flex' : 'none';
+  const box = $('digiBandPills');
+  if (!box) return;
+  const curHz = (st.radio && st.radio.freq) ? st.radio.freq : 0;
+  const curBand = currentBandName(curHz);
+  let matched = null;
+  box.innerHTML = cfg.list.map(p => {
+    const [b, hz, md, fl, dm] = p;
+    const isNear = Math.abs(curHz - hz) < 2500;
+    if (!matched && curBand && b === curBand) matched = p;
+    return `<button class="sm${isNear?' on':''}" onclick="qsyDigiPreset(${hz},'${md}',${fl},${dm},'${b}')" title="${(hz/1e6).toFixed(4)} MHz · ${md}${dm?'-D':''} FIL${fl}">${b} <span style="opacity:.75">${(hz/1e6).toFixed(3)}</span></button>`;
+  }).join('');
+  if (autoTune && chk && chk.checked && st.radio && st.radio.ok) {
+    const target = matched || cfg.list[0];
+    if (target) qsyDigiPreset(target[1], target[2], target[3], target[4], target[0]);
+  }
+}
+
+function setDigiMode(m, skipAutoQsy) {
   digiMode = m;
   document.querySelectorAll('#digiModeBar button').forEach(b => b.classList.toggle('on', b.dataset.dm === m));
   const titles = {
@@ -5475,8 +5547,10 @@ function setDigiMode(m) {
     if (digiMsgs.length && digiMsgs[0].qsyHz) { digiMsgs = []; renderDigiTable(); }
     if (m === 'LQ') { $('chkAutoLeido').checked = true; toggleAutoLeido(true); }
   }
+  renderDigiPresets(m, !skipAutoQsy);
   updateDigiSlotBar();
 }
+setTimeout(() => { try { renderDigiPresets(digiMode || 'FT8', false); } catch(e) {} }, 400);
 
 function toggleDigiEngine() {
   digiRunning = !digiRunning;
