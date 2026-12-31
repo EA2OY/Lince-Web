@@ -32,7 +32,7 @@ typedef struct {
 } saved_net_t;
 
 static link_wifi_status_t s_st = {
-    .mode    = LINK_WIFI_MODE_APSTA,
+    .mode    = LINK_WIFI_MODE_STA,
     .ap_ssid = "LINCE-7300-AP",
     .ap_ip   = "192.168.4.1",
 };
@@ -183,7 +183,9 @@ static void wifi_apply_mode_hw(void)
     }
     if (!s_started) {
         ESP_ERROR_CHECK(esp_wifi_start());
+        (void)esp_wifi_set_ps(WIFI_PS_NONE);
     } else if (wm == WIFI_MODE_STA || wm == WIFI_MODE_APSTA) {
+        (void)esp_wifi_set_ps(WIFI_PS_NONE);
         if (s_saved_n > 0) wifi_apply_sta_idx(s_cur_idx % s_saved_n);
     }
 }
@@ -334,7 +336,7 @@ esp_err_t link_wifi_save_network(const char *ssid, const char *pass)
     s_saved[idx].pass[sizeof(s_saved[idx].pass) - 1] = '\0';
     wifi_nvs_save_all();
     if (s_st.mode == LINK_WIFI_MODE_OFF || s_st.mode == LINK_WIFI_MODE_AP) {
-        s_st.mode = LINK_WIFI_MODE_APSTA;
+        s_st.mode = LINK_WIFI_MODE_STA;
         wifi_nvs_save_all();
     }
     xSemaphoreGive(s_wifi_mux);

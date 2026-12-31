@@ -1474,13 +1474,14 @@ tr.click-row.sel{background:var(--acc-dim);outline:1px solid var(--acc)}
  <div class="cfg-row">
  <span class="cfg-lbl">Modo WiFi:</span>
  <select id="cfgWifiMode" class="sm">
- <option value="3">AP + STA (Recomendado)</option>
- <option value="1">Solo STA (con Fallback AP)</option>
+ <option value="1">Solo STA con Fallback AP (Recomendado)</option>
+ <option value="3">AP + STA (⚠ puede dar latencia/lentitud)</option>
  <option value="2">Solo AP (LINCE-7300-AP)</option>
  <option value="0">WiFi OFF (Solo USB/Eth)</option>
  </select>
  <button class="sm primary" onclick="saveWifiMode()">Aplicar Modo</button>
  </div>
+ <div style="font-size:10px;color:#fbbf24;margin:-2px 0 4px 0">⚠ En ESP32-S3, el modo AP+STA comparte la misma radio WiFi y puede ralentizar la carga web y la cascada. Usa <b>Solo STA</b> una vez configurada tu red (si falla la conexión, vuelve a AP automáticamente).</div>
  <div class="cfg-row">
  <span class="cfg-lbl">Clave AP (≥8):</span>
  <input id="cfgApPass" type="password" placeholder="Defecto: 12345678" style="width:145px">
