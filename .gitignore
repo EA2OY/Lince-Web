@@ -1,0 +1,12 @@
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+*.dat
+*.DAT
+*.icm
+*.ICM
+*.icf
+*.ICF
+.DS_Store
+Thumbs.db

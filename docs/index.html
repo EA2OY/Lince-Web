@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LINCE-Web Flasher · ESP32-S3-N16R8 para IC-7300</title>
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+:root{--bg:#060a10;--panel:#0e1520;--bd:#23344a;--tx:#e8f0fa;--dim:#8fa5bf;--acc:#24b6ff;--ok:#22e59c;--warn:#ffb024}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--tx);font-family:'Segoe UI',system-ui,sans-serif;line-height:1.5;padding:24px 14px}
+.wrap{max-width:740px;margin:0 auto}
+.card{background:var(--panel);border:1px solid var(--bd);border-radius:10px;padding:20px 22px;margin-bottom:14px}
+h1{font-size:24px;margin-bottom:6px;color:var(--acc)}
+h2{font-size:15px;margin-bottom:8px;color:var(--warn);text-transform:uppercase;letter-spacing:.5px}
+p,li{color:var(--dim);font-size:14px}
+ul,ol{padding-left:20px;margin-top:6px}
+li{margin-bottom:4px}
+code{background:#05080d;border:1px solid var(--bd);border-radius:4px;padding:1px 5px;color:var(--tx);font-family:Consolas,monospace;font-size:12.5px}
+.cta{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin:16px 0}
+.btn{display:inline-block;padding:10px 18px;border-radius:7px;background:var(--acc);color:#031019;font-weight:700;text-decoration:none;border:none;cursor:pointer}
+.btn.sec{background:#182436;color:var(--tx);border:1px solid var(--bd)}
+.note{border-left:3px solid var(--ok);padding:8px 12px;background:rgba(34,229,156,.08);border-radius:4px;margin-top:10px;font-size:13px;color:var(--tx)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>LINCE-Web · Web Flasher (ESP32-S3-N16R8)</h1>
+    <p>Graba el firmware de <b>LINCE-Web</b> en tu placa <code>ESP32-S3-N16R8 DevKitC-1</code> (16 MB Flash, 8 MB Octal PSRAM) directamente desde Chrome o Edge. No necesitas instalar ESP-IDF ni programas adicionales.</p>
+    <div class="cta">
+      <esp-web-install-button manifest="./manifest.json">
+        <button slot="activate" class="btn">⚡ Grabar LINCE-Web en ESP32-S3</button>
+        <span slot="unsupported">Usa Google Chrome o Microsoft Edge en un ordenador (Web Serial API).</span>
+        <span slot="not-allowed">Web Serial requiere HTTPS o localhost.</span>
+      </esp-web-install-button>
+      <a class="btn sec" href="https://github.com/EA2OY/Lince-Web">Ver repositorio y manual</a>
+    </div>
+    <div class="note">
+      <b>Firmware limpio:</b> no incluye contraseñas WiFi ni indicativos personales (por defecto <code>N0CALL</code>). La transmisión RF arranca siempre bloqueada por seguridad.
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Pasos rápidos / Quick Steps</h2>
+    <ol>
+      <li>Conecta el puerto <b>UART / COM</b> de la placa <code>ESP32-S3-N16R8 DevKitC-1</code> al ordenador con un cable USB de datos.</li>
+      <li>Pulsa <b>⚡ Grabar LINCE-Web en ESP32-S3</b> y selecciona el puerto serie <code>CP210x</code> o <code>USB JTAG/Serial</code>.</li>
+      <li>Si la placa no entra en modo descarga, mantén pulsado <code>BOOT</code>, pulsa <code>RST</code> y suelta <code>BOOT</code>.</li>
+      <li>Al terminar, conecta el puerto <b>USB-OTG</b> de la placa al hub USB alimentado (con la IC-7300 y, opcionalmente, Ethernet).</li>
+      <li>Configura tu red WiFi por consola serie (<code>115200 bps</code>): <code>wifi connect MI_RED MI_CLAVE</code>, o conecta un cable RJ45 al hub Ethernet.</li>
+      <li>Abre la IP del ESP32 en tu navegador. Contraseña web inicial: <code>lince7300</code>.</li>
+    </ol>
+  </div>
+</div>
+</body>
+</html>

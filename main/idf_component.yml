@@ -1,0 +1,4 @@
+## ESP-IDF 6.1 Component Manager Manifest — LINCE-Link Fase 2 (CherryUSB Host)
+dependencies:
+  cherry-embedded/cherryusb: "=1.5.2~2"
+  espressif/cjson: "^1.7"

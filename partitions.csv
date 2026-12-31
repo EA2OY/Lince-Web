@@ -1,0 +1,5 @@
+# LINCE-Link ESP32-S3-N16R8 (16 MB Flash) — Tabla de particiones 4 MB App
+# Name,   Type, SubType, Offset,  Size, Flags
+nvs,      data, nvs,     0x9000,  0x10000,
+phy_init, data, phy,     0x19000, 0x1000,
+factory,  app,  factory, 0x20000, 0x400000,
