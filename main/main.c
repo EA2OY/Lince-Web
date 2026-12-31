@@ -12,6 +12,7 @@
 #include "link_audio.h"
 #include "link_net.h"
 #include "link_eth.h"
+#include "link_remote.h"
 #include "link_cluster.h"
 #include "link_web.h"
 #include "link_cli.h"
@@ -40,6 +41,7 @@ void app_main(void)
     ESP_ERROR_CHECK(link_wifi_init());
     ESP_ERROR_CHECK(link_eth_init());
     ESP_ERROR_CHECK(link_net_init());
+    ESP_ERROR_CHECK(link_remote_init());
     ESP_ERROR_CHECK(link_cluster_init());
     ESP_ERROR_CHECK(link_web_init());
     link_cli_start();

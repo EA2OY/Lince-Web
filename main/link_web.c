@@ -13,6 +13,7 @@
 #include "link_audio.h"
 #include "link_net.h"
 #include "link_eth.h"
+#include "link_remote.h"
 #include "link_cluster.h"
 #include "link_hid.h"
 #include "link_wifi.h"
@@ -603,6 +604,21 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddStringToObject(et, "ip", est.ip);
     cJSON_AddNumberToObject(et, "rx_pkts", est.rx_pkts);
     cJSON_AddNumberToObject(et, "tx_pkts", est.tx_pkts);
+
+    link_remote_status_t rmst;
+    link_remote_get_status(&rmst);
+    cJSON *rm = cJSON_AddObjectToObject(r, "remote");
+    cJSON_AddBoolToObject(rm, "enabled", rmst.enabled);
+    cJSON_AddNumberToObject(rm, "rigctld_port", LINK_RIGCTLD_PORT);
+    cJSON_AddNumberToObject(rm, "civ_tcp_port", LINK_CIV_TCP_PORT);
+    cJSON_AddNumberToObject(rm, "icom_ctrl_port", LINK_ICOM_CTRL_PORT);
+    cJSON_AddNumberToObject(rm, "icom_civ_port", LINK_ICOM_CIV_PORT);
+    cJSON_AddBoolToObject(rm, "rigctld_cli", rmst.rigctld_client);
+    cJSON_AddBoolToObject(rm, "civ_tcp_cli", rmst.civ_tcp_client);
+    cJSON_AddBoolToObject(rm, "icom_lan_cli", rmst.icom_lan_client);
+    cJSON_AddNumberToObject(rm, "rigctld_cmds", rmst.rigctld_cmds);
+    cJSON_AddNumberToObject(rm, "civ_tcp_frames", rmst.civ_tcp_frames);
+    cJSON_AddNumberToObject(rm, "icom_lan_pkts", rmst.icom_lan_pkts);
 
     return send_json_obj(req, r);
 }
