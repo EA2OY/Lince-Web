@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=0.5,maximum-scale=5,user-scalable=yes,viewport-fit=cover">
 <title>LINCE Web · IC-7300 SDR Transceiver Console</title>
 <style>
 :root{--bg:#070b10;--chassis:#0c121b;--panel:#111926;--panel-hi:#172233;--well:#05080d;--bd:#223247;--bd-hi:#314866;--tx:#e6effa;--tx-dim:#8da3bd;--tx-mut:#5a708a;--acc:#24b6ff;--acc-dim:rgba(36,182,255,.16);--ok:#22e59c;--ok-dim:rgba(34,229,156,.15);--warn:#ffb024;--warn-dim:rgba(255,176,36,.16);--err:#ff4757;--err-dim:rgba(255,71,87,.16);--vfo:#72dcff;--vfo-glow:rgba(36,182,255,.32);--lcd-bg:linear-gradient(180deg,#050a12 0%,#08111e 100%);--btn-bg:linear-gradient(180deg,#1a2638 0%,#121b28 100%);--btn-act:linear-gradient(180deg,#24b6ff 0%,#0d8fd6 100%);--btn-act-tx:#031019;--shadow:0 4px 16px rgba(0,0,0,.42);--font-ui:'Segoe UI',system-ui,-apple-system,Roboto,sans-serif;--font-mono:'JetBrains Mono','Cascadia Mono',ui-monospace,Consolas,'Courier New',monospace;--rad:7px}
@@ -78,7 +78,7 @@ body.sk-daylight .sdr-stage{order:2}
 .tx-box{margin-top:8px;padding:8px;border-radius:var(--rad);background:var(--well);border:1px solid var(--bd)}
 .tx-btn-locked{opacity:.48;cursor:not-allowed !important;border-color:var(--err) !important;color:var(--err) !important}
 *{box-sizing:border-box;margin:0;padding:0}
-html, body{background:var(--bg);color:var(--tx);font-family:var(--font-ui);font-size:12.5px;line-height:1.35;min-height:100vh;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+html, body{background:var(--bg);color:var(--tx);font-family:var(--font-ui);font-size:12.5px;line-height:1.35;min-height:100vh;min-height:100dvh;-webkit-font-smoothing:antialiased;overflow-x:clip;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
 .mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
 button, select, input{font-family:inherit;font-size:12px;color:var(--tx);background:var(--btn-bg);border:1px solid var(--bd);border-radius:var(--rad);padding:5px 9px;outline:none;transition:border-color .12s, box-shadow .12s, transform .06s}
 input, select{background:var(--well)}
@@ -129,7 +129,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;heigh
 .navtabs button{padding:6px 13px;font-size:12px;white-space:nowrap;border-radius:var(--rad)}
 .navtabs button.act{background:var(--btn-act);color:var(--btn-act-tx);border-color:var(--acc);font-weight:700}
 .tx-lock-pill{margin-left:auto;font-family:var(--font-mono);font-size:10.5px;font-weight:700;color:var(--ok);background:var(--ok-dim);border:1px solid var(--ok);padding:3px 8px;border-radius:4px;white-space:nowrap}
-.workspace{max-width:1620px;margin:0 auto;padding:10px 12px 24px}
+.workspace{max-width:1840px;margin:0 auto;padding:10px 12px 24px}
 .tab-pane{display:none}
 .tab-pane.act{display:block}
 .panel{background:var(--panel);border:1px solid var(--bd);border-radius:var(--rad);padding:9px 10px;box-shadow:var(--shadow)}
@@ -232,6 +232,129 @@ tr.click-row.sel{background:var(--acc-dim);outline:1px solid var(--acc)}
 .modal.open{display:flex}
 .modal-box{background:var(--panel);border:1px solid var(--bd-hi);border-radius:10px;padding:16px;max-width:580px;width:100%;max-height:88vh;overflow:auto;box-shadow:0 12px 40px rgba(0,0,0,.65)}
 .toast{position:fixed;bottom:16px;right:16px;background:var(--panel-hi);color:var(--tx);border:1px solid var(--acc);box-shadow:var(--shadow);padding:8px 13px;border-radius:var(--rad);font-weight:600;z-index:100;display:none}
+/* ==================== RESPONSIVE: PC CLÁSICO, TABLET, MÓVIL PORTRAIT & LANDSCAPE ==================== */
+canvas.scope-cv, canvas.af-wf-cv{touch-action:pan-y}
+.table-box{-webkit-overflow-scrolling:touch}
+.navtabs{-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+.mob-thumbbar{display:none}
+
+/* PC Clásico (1025px–1380px: 1280x720, 1366x768) */
+@media (max-width:1380px) and (min-width:1025px){
+  .rig-deck{grid-template-columns:1.25fr 1fr 1.2fr;gap:7px}
+  .vfo-readout{font-size:clamp(24px,2.25vw,32px)}
+  .vfo-readout .dg.khz{font-size:clamp(24px,2.25vw,32px)}
+  .vfo-readout .dg.hz{font-size:clamp(18px,1.7vw,24px)}
+  body.sk-yaesu .vfo-readout{font-size:clamp(26px,2.4vw,34px)}
+  .sdr-stage, body.sk-ic7610 .sdr-stage{grid-template-columns:minmax(0,1fr) 305px;gap:7px}
+  body.sk-ic7610 .sdr-stage{grid-template-columns:305px minmax(0,1fr)}
+  .topbar{padding:4px 8px;gap:4px}
+  .workspace{padding:8px 10px 20px}
+}
+
+/* Pantallas táctiles (ergonomía de dedos iOS/Android) */
+@media (pointer:coarse){
+  input[type=range]{height:10px}
+  input[type=range]::-webkit-slider-thumb{width:20px;height:24px;border-radius:5px}
+  .navtabs button{min-height:38px;padding:7px 12px}
+  .ctrl-row button, .band-grid button, .mode-grid button, .dsp-switches button{min-height:36px}
+}
+
+/* Móvil Portrait & Pantallas Estrechas (≤768px) — Orden de radioaficionado (SDR-Control / SmartSDR Mobile) */
+@media (max-width:768px){
+  body{padding-bottom:calc(62px + env(safe-area-inset-bottom))}
+  .topbar{position:relative;padding:6px 8px;gap:5px}
+  .brand-sub{display:none}
+  .topbar .spacer{display:none}
+  .sem-group{width:100%;order:10;gap:4px}
+  .sem{flex:1 1 auto;justify-content:center;padding:4px 5px;font-size:10px}
+  #selSkin{flex:1 1 140px;max-width:100%}
+  .navtabs{position:sticky;top:0;z-index:35;padding:5px 8px;gap:5px}
+  .tx-lock-pill{display:none}
+  .workspace{padding:7px 8px 18px}
+
+  /* Reordenación quirúrgica de Tab 1 en móvil SIN alterar PC:
+     1. VFO -> 2. S-Meter -> 3. Panadapter+Cascada+Audio -> 4. Bandas/Modos -> 5. Rack DSP/TX -> 6. Cluster/Log */
+  #paneRadio.act{display:flex;flex-direction:column;gap:8px}
+  #paneRadio .rig-deck, #paneRadio .sdr-stage{display:contents}
+  #paneRadio .card-vfo{order:1 !important}
+  #paneRadio .card-meter{order:2 !important}
+  #paneRadio .card-scope{order:3 !important}
+  #paneRadio .card-band{order:4 !important}
+  #paneRadio .card-dsp{order:5 !important}
+  #paneRadio .ops-widgets{order:6 !important;margin-top:0}
+
+  .vfo-readout{font-size:clamp(26px,8.2vw,36px) !important}
+  .vfo-readout .dg.khz{font-size:clamp(26px,8.2vw,36px) !important}
+  .vfo-readout .dg.hz{font-size:clamp(19px,6vw,26px) !important}
+  .meter-canvas{height:88px}
+  canvas.scope-cv{height:255px}
+  .af-wf-cv{height:190px}
+  .map-cv{height:220px}
+
+  .scope-toolbar{gap:4px}
+  .scope-toolbar .spacer{display:none}
+  .scope-toolbar select, .scope-toolbar button{font-size:11px;padding:5px 7px}
+  .audio-strip{gap:5px;padding:6px 7px}
+  .audio-strip .spacer{display:none}
+  .vu-track{flex:1 1 70px;min-width:60px}
+
+  .band-grid{grid-template-columns:repeat(6,1fr);gap:4px}
+  .mode-grid{grid-template-columns:repeat(5,1fr);gap:4px}
+  .dsp-switches{grid-template-columns:repeat(3,1fr);gap:5px}
+  .fader-item{grid-template-columns:64px 1fr 38px;gap:6px}
+  #inQsy{flex:1 1 105px;width:auto !important;min-width:90px}
+  .solar-kpis{grid-template-columns:repeat(2,1fr)}
+  .band-cond-grid{grid-template-columns:repeat(2,1fr)}
+  .digi-mode-bar{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:4px}
+  .digi-mode-bar button{flex:0 0 auto;min-height:34px}
+  #digiBandPills{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+  #digiBandPills button{flex:0 0 auto}
+
+  .cfg-lbl{min-width:95px}
+  .cfg-row input, .cfg-row select{max-width:100%}
+  input, select{font-size:14px}
+  .modal-box, .login-gate-card{max-height:90dvh;padding:14px}
+  .toast{bottom:calc(68px + env(safe-area-inset-bottom));right:10px;left:10px;text-align:center}
+
+  /* Barra inferior de pulgar móvil (Thumb Zone) */
+  .mob-thumbbar{
+    display:grid;grid-template-columns:repeat(5,1fr);gap:5px;
+    position:fixed;left:0;right:0;bottom:0;z-index:45;
+    padding:6px 8px calc(6px + env(safe-area-inset-bottom));
+    background:rgba(10,16,26,.95);backdrop-filter:blur(8px);
+    border-top:1px solid var(--bd-hi);box-shadow:0 -4px 18px rgba(0,0,0,.55)
+  }
+  .mob-thumbbar button{min-height:40px;padding:4px 3px;font-size:11px;font-family:var(--font-mono);white-space:nowrap}
+}
+
+/* Móvil Landscape (teléfonos apaisados, altura ≤520px) — Modo DXing 2 columnas */
+@media (max-height:520px) and (orientation:landscape){
+  body{padding-bottom:8px}
+  .mob-thumbbar{display:none !important}
+  .topbar{position:relative;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding:3px 8px;gap:5px}
+  .topbar > *{flex-shrink:0}
+  .brand-sub, .sem-group, .tx-lock-pill{display:none}
+  .navtabs{position:relative;padding:3px 8px;gap:4px}
+  .navtabs button{min-height:30px;padding:4px 9px;font-size:11px}
+  .workspace{padding:6px 8px 14px}
+
+  #paneRadio .rig-deck{display:grid !important;grid-template-columns:1.25fr 1fr;gap:6px;margin-bottom:6px}
+  #paneRadio .card-vfo{order:1 !important}
+  #paneRadio .card-meter{order:2 !important}
+  #paneRadio .card-band{order:3 !important;grid-column:1 / -1}
+  #paneRadio .sdr-stage{display:grid !important;grid-template-columns:minmax(0,1fr) 265px !important;gap:6px;order:2 !important}
+  #paneRadio .card-scope{order:1 !important}
+  #paneRadio .card-dsp{order:2 !important}
+  #paneRadio .ops-widgets{order:3 !important;grid-template-columns:1fr 1fr}
+
+  .vfo-readout{font-size:24px !important}
+  .vfo-readout .dg.khz{font-size:24px !important}
+  .vfo-readout .dg.hz{font-size:18px !important}
+  .meter-canvas{height:76px}
+  canvas.scope-cv{height:225px}
+  .af-wf-cv{height:165px}
+  .band-grid{grid-template-columns:repeat(11,1fr)}
+}
 </style>
 </head>
 <body>
@@ -613,8 +736,8 @@ tr.click-row.sel{background:var(--acc-dim);outline:1px solid var(--acc)}
  </div>
 
  <div class="tx-box">
- <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
- <span id="lblTxInterlock" style="font-size:11px;font-weight:800;color:var(--ok)">🛡️ SOLO RX · TX DESARMADO</span>
+ <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+ <span id="lblTxInterlock" style="font-size:11px;font-weight:800;color:var(--ok);white-space:nowrap">🛡️ SOLO RX · TX DESARMADO</span>
  <div style="display:flex;gap:4px">
  <button id="btnArmTx" class="sm warn-b" onclick="toggleTxArm()" title="Armar TX en firmware (requiere confirmación de carga artificial / antena)">⚠️ Armar TX</button>
  <button class="sm" onclick="const b=$('boxTxCfg');b.style.display=b.style.display==='none'?'block':'none'">🎙️ Estudio TX</button>
@@ -5199,6 +5322,7 @@ function toggleRxAudio() {
     if (wsAud) { try { wsAud.close(); } catch (e) {} wsAud = null; }
     $('btnAudioRx').textContent = '🔊 Escuchar RX';
     $('btnAudioRx').classList.remove('on');
+    if ($('btnMobRx')) { $('btnMobRx').textContent = '🔊 RX'; $('btnMobRx').classList.remove('on'); }
     $('lblAudioLat').textContent = '16kHz PCM16 · OFF';
     toast('Audio RX detenido');
     return;
@@ -5208,6 +5332,7 @@ function toggleRxAudio() {
   rxNextTime = 0;
   $('btnAudioRx').textContent = '⏹ Silenciar RX';
   $('btnAudioRx').classList.add('on');
+  if ($('btnMobRx')) { $('btnMobRx').textContent = '⏹ Mute'; $('btnMobRx').classList.add('on'); }
   connectAudioWs();
   toast('🔊 Audio RX Broadcast conectado (16 kHz PCM16)');
 }
@@ -6261,6 +6386,18 @@ function bootConsole() {
     drawWorldMap();
     renderShareCard();
   });
+  window.addEventListener('orientationchange', () => {
+    setTimeout(() => {
+      drawPanadapterOverlay();
+      drawWorldMap();
+      renderShareCard();
+    }, 180);
+  });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', () => {
+      drawPanadapterOverlay();
+    });
+  }
 
   drawPanadapterOverlay();
   drawWorldMap();
@@ -6280,5 +6417,12 @@ function bootConsole() {
 
 bootConsole();
 </script>
+<div class="mob-thumbbar" aria-label="Control rápido móvil">
+ <button onclick="stepFreq(-tuneStep)" title="Bajar frecuencia">◀ Paso</button>
+ <button onclick="stepFreq(tuneStep)" title="Subir frecuencia">Paso ▶</button>
+ <button id="btnMobRx" class="primary" onclick="toggleRxAudio()" title="Audio RX en vivo">🔊 RX</button>
+ <button onclick="openFinpModal()" title="Teclado numérico F-INP">⌨️ F-INP</button>
+ <button onclick="window.scrollTo({top:0,behavior:'smooth'})" title="Subir arriba">⬆️ Top</button>
+</div>
 </body>
 </html>
