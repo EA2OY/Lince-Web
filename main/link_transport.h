@@ -124,6 +124,16 @@ typedef struct {
     uint16_t nr_lvl;     /* 0..255 */
     uint16_t nb_lvl;     /* 0..255 */
     uint16_t rfpwr_lvl;  /* 0..255 */
+    uint16_t comp_m;     /* medidor COMP, 0..255 */
+    uint16_t id_m;       /* medidor de corriente, 0..255 */
+    uint16_t pbt1, pbt2; /* 0..255, 128 = centro */
+    uint8_t  bw;         /* ancho del filtro, número CI-V 1A 03 */
+    uint8_t  comp, mon, vox, bkin;
+    uint8_t  sql_open;   /* 1 = silenciador abierto */
+    uint8_t  ovf;        /* 1 = entrada saturada */
+    uint64_t other_hz;   /* el otro VFO */
+    uint8_t  other_mode;
+    uint64_t tx_hz;      /* frecuencia de transmisión */
 } link_radio_state_t;
 
 /* Consulta telemetría con el bus ya bloqueado (link_bus_lock) sin saturar 0x27 */
@@ -144,6 +154,8 @@ int  link_civ_set_rit(int rit_on, int set_offset, int16_t offset_hz); /* 0x21 01
 int  link_civ_set_datetime(uint16_t year, uint8_t month, uint8_t day, uint8_t hour, uint8_t min); /* 1A 05 00 94/95 */
 int  link_civ_query_datetime(uint16_t *year, uint8_t *month, uint8_t *day, uint8_t *hour, uint8_t *min);
 int  link_civ_set_ptt_armed(bool on); /* Solo permite PTT ON si link_audio_is_tx_armed()==true */
+bool link_civ_ptt_off_now(void);      /* sin esperar el turno del bus */
+bool link_civ_ptt_off_confirm(void);  /* true = la radio ha contestado FB */
 int  link_civ_send_raw(const uint8_t *frame, int len); /* Envío seguro (bloquea TX RF) */
 
 #ifdef __cplusplus

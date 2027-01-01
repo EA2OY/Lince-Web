@@ -15,6 +15,7 @@
 #include "link_remote.h"
 #include "link_cluster.h"
 #include "link_web.h"
+#include "link_sys.h"
 #include "link_cli.h"
 
 static const char *TAG = "LINCE_LINK";
@@ -27,6 +28,7 @@ void app_main(void)
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+    link_sys_early();
 
     ESP_LOGI(TAG, "=== LINCE-Link ESP32-S3-N16R8 · LINCE Web + Cascada 0x27 + Cluster + HID ===");
     ESP_LOGI(TAG, "SRAM interna libre: %u B | Octal PSRAM libre: %u B / %u B",
@@ -45,4 +47,5 @@ void app_main(void)
     ESP_ERROR_CHECK(link_cluster_init());
     ESP_ERROR_CHECK(link_web_init());
     link_cli_start();
+    link_sys_start();
 }

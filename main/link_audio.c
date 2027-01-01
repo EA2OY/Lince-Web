@@ -18,6 +18,8 @@
 
 #include "usbh_core.h"
 
+#include "link_txguard.h"
+
 static const char *TAG = "LINK_AUD";
 
 #define USB_CLASS_AUDIO          0x01
@@ -52,6 +54,7 @@ static uac_stream_t s_rx = {0};
 static uac_stream_t s_tx = {0};
 
 static int16_t *s_rx_ring = NULL;
+static volatile bool s_ptt_remote = false;      /* lo ha pedido Hamlib: no manda audio por aquí */
 static volatile uint32_t s_rx_wr = 0, s_rx_rd = 0;
 
 static int16_t *s_tx_ring = NULL;
@@ -67,6 +70,11 @@ static link_audio_status_t s_st = {
 static volatile int64_t s_tx_last_pkt_us = 0;
 static volatile int64_t s_ptt_start_us   = 0;
 static uint16_t s_rx_seq = 0;
+
+static volatile txg_release_t s_release = { .pending = true };   /* al arrancar también se manda PTT OFF: el ESP32 pudo reiniciarse transmitiendo */
+static volatile bool     s_release_boot = true;
+static SemaphoreHandle_t s_ptt_mux  = NULL;
+static TaskHandle_t      s_ptt_task = NULL;
 
 /* Acumuladores de diezmado/interpolación */
 static int32_t s_decim_acc = 0;
@@ -572,7 +580,7 @@ static void audio_pump_task(void *arg)
         /* 1. Watchdog 1.5 s y TOT de seguridad TX */
         if (s_st.ptt_active) {
             int64_t now = esp_timer_get_time();
-            bool wd_expired  = (s_tx_last_pkt_us > 0) && ((now - s_tx_last_pkt_us) > 1500000LL);
+            bool wd_expired  = !s_ptt_remote && (s_tx_last_pkt_us > 0) && ((now - s_tx_last_pkt_us) > 1500000LL);
             bool tot_expired = (s_ptt_start_us > 0) && ((now - s_ptt_start_us) > (int64_t)s_st.tot_sec * 1000000LL);
             if (wd_expired || tot_expired) {
                 s_st.watchdog_tripped = true;
@@ -614,12 +622,16 @@ static void audio_pump_task(void *arg)
     }
 }
 
+static void ptt_release_task(void *arg);
+
 esp_err_t link_audio_init(void)
 {
     if (!s_rx_ring) s_rx_ring = heap_caps_calloc(RX_RING_SAMPLES, sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_tx_ring) s_tx_ring = heap_caps_calloc(TX_RING_SAMPLES, sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_rx_ring || !s_tx_ring) return ESP_ERR_NO_MEM;
 
+    s_ptt_mux = xSemaphoreCreateMutex();
+    if (!s_ptt_mux || xTaskCreatePinnedToCore(ptt_release_task, "ptt_off", 4096, NULL, 8, &s_ptt_task, 0) != pdPASS) return ESP_ERR_NO_MEM;
     xTaskCreatePinnedToCore(audio_pump_task, "audio_pump", 4096, NULL, 7, NULL, 1);
     ESP_LOGI(TAG, "Driver UAC1 PCM2901 inicializado (16 kHz PCM16, Watchdog 1.5s, TX desarmado)");
     return ESP_OK;
@@ -648,38 +660,72 @@ void link_audio_push_tx_pcm(const int16_t *samples, size_t count)
 void link_audio_set_tx_armed(bool armed, uint16_t tot_sec)
 {
     if (tot_sec >= 15 && tot_sec <= 300) s_st.tot_sec = tot_sec;
-    if (!armed && s_st.ptt_active) (void)link_audio_set_ptt(false);
     s_st.tx_armed = armed;
+    if (!armed && s_st.ptt_active) (void)link_audio_set_ptt(false);
     s_st.watchdog_tripped = false;
     ESP_LOGW(TAG, "TX Interlock: %s (TOT=%us)", armed ? "ARMADO (CARGA FANTASMA)" : "BLOQUEADO SOLO RX", s_st.tot_sec);
 }
 
 bool link_audio_is_tx_armed(void) { return s_st.tx_armed; }
-bool link_audio_is_ptt_active(void) { return s_st.ptt_active; }
+bool link_audio_is_ptt_active(void) { return s_st.ptt_active || (s_release.pending && !s_release_boot); }
+
+/* Suelta el PTT y no para hasta que la radio lo confirma. Antes, con el bus ocupado, la orden se perdía
+ * y además se daba por hecha: la radio podía quedarse transmitiendo. */
+static void ptt_release_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        uint32_t wait = s_release.pending ? txg_release_step((txg_release_t *)&s_release, link_civ_ptt_off_now, link_civ_ptt_off_confirm) : 0;
+        if (wait && !s_release_boot && s_release.tries % 25 == 0) ESP_LOGE(TAG, "PTT OFF sin confirmar por la radio; se sigue repitiendo");
+        ulTaskNotifyTake(pdTRUE, wait ? pdMS_TO_TICKS(wait) : portMAX_DELAY);
+    }
+}
+
+/* PTT de un programa (Hamlib). No se le exige audio de la web: lo sueltan el programa, el límite de tiempo o perder la conexión. */
+esp_err_t link_audio_set_ptt_remote(bool on)
+{
+    if (!on && !s_ptt_remote && s_st.ptt_active) return ESP_OK;      /* está hablando la web: no se lo quita */
+    esp_err_t e = link_audio_set_ptt(on);
+    if (on && e == ESP_OK) s_ptt_remote = true;
+    return e;
+}
+bool link_audio_ptt_is_remote(void) { return s_ptt_remote && s_st.ptt_active; }
 
 esp_err_t link_audio_set_ptt(bool on)
 {
-    if (on && !s_st.tx_armed) return ESP_ERR_INVALID_STATE;
+    s_ptt_remote = false;
+    if (!s_ptt_mux || !s_ptt_task) return ESP_ERR_INVALID_STATE;
+    esp_err_t res = ESP_FAIL;
+    xSemaphoreTake(s_ptt_mux, portMAX_DELAY);
     if (on) {
-        s_st.watchdog_tripped = false;
-        s_tx_last_pkt_us = esp_timer_get_time();
-        s_ptt_start_us   = s_tx_last_pkt_us;
-        /* Vaciar buffer TX viejo antes de abrir PTT */
+        if (!s_st.tx_armed || s_release.pending) {
+            res = ESP_ERR_INVALID_STATE;
+        } else if (link_bus_lock(250)) {
+            s_st.watchdog_tripped = false;
+            s_tx_last_pkt_us = esp_timer_get_time();
+            s_ptt_start_us   = s_tx_last_pkt_us;
+            s_tx_rd = s_tx_wr;                       /* tirar el audio viejo antes de abrir PTT */
+            bool ok = (link_civ_set_ptt_armed(true) > 0);
+            link_bus_unlock();
+            s_st.ptt_active = ok;
+            if (ok) res = ESP_OK;
+            else { s_release_boot = false; s_release.sent = s_release.tries = 0; s_release.pending = true; xTaskNotifyGive(s_ptt_task); }   /* pudo salir a medias */
+        }
+    } else {
+        s_st.ptt_active = false;                     /* el audio calla ya */
         s_tx_rd = s_tx_wr;
+        s_release_boot = false;
+        s_release.sent = s_release.tries = 0;
+        s_release.pending = true;
+        xTaskNotifyGive(s_ptt_task);
+        for (int i = 0; i < 40 && s_release.pending && !s_release.sent; i++) vTaskDelay(pdMS_TO_TICKS(10));
+        res = (s_release.sent || !s_release.pending) ? ESP_OK : ESP_FAIL;   /* si falla, la tarea sigue intentándolo */
     }
-    bool ok = false;
-    if (link_bus_lock(250)) {
-        ok = (link_civ_set_ptt_armed(on) > 0);
-        link_bus_unlock();
-    }
-    if (ok || !on) {
-        s_st.ptt_active = on && ok;
-        if (!on) s_tx_rd = s_tx_wr;
-    }
-    return ok ? ESP_OK : ESP_FAIL;
+    xSemaphoreGive(s_ptt_mux);
+    return res;
 }
 
 void link_audio_get_status(link_audio_status_t *out)
 {
-    if (out) *out = s_st;
+    if (out) { *out = s_st; out->ptt_releasing = s_release.pending && !s_release_boot; }
 }

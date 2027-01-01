@@ -18,11 +18,13 @@
 #include "link_hid.h"
 #include "link_wifi.h"
 #include "link_cli.h"
+#include "link_sys.h"
 #include "lincebus_client.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <ctype.h>
 #include <time.h>
 #include <sys/time.h>
@@ -36,6 +38,10 @@
 #include "esp_random.h"
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
+#include "esp_https_server.h"
+#include "esp_system.h"
+#include "freertos/queue.h"
+#include <stdatomic.h>
 #include "esp_sntp.h"
 #include "nvs.h"
 #include "cJSON.h"
@@ -45,29 +51,48 @@ static const char *TAG = "LINK_WEB";
 
 extern const uint8_t index_html_start[] asm("_binary_index_html_start");
 extern const uint8_t index_html_end[]   asm("_binary_index_html_end");
+extern const uint8_t panel_html_start[] asm("_binary_panel_html_start");
+extern const uint8_t panel_html_end[]   asm("_binary_panel_html_end");
+extern const uint8_t extra_js_start[] asm("_binary_extra_js_start");
+extern const uint8_t extra_js_end[]   asm("_binary_extra_js_end");
+extern const uint8_t ingles_js_start[] asm("_binary_ingles_js_start");
+extern const uint8_t ingles_js_end[]   asm("_binary_ingles_js_end");
 
-static httpd_handle_t s_httpd = NULL;
-static char           s_pass[36]  = "lince7300";
+#define DEFAULT_PASS "lince7300"
+static httpd_handle_t s_httpd = NULL;      /* http, puerto 80 */
+static httpd_handle_t s_https = NULL;      /* https, puerto 443: el micrófono del navegador lo exige */
+static char           s_pass[36]  = DEFAULT_PASS;
 static char           s_token[36] = {0};
 #define MAX_WS_CLIENTS 4
 static int            s_ws_fds[MAX_WS_CLIENTS] = { -1, -1, -1, -1 };
+static httpd_handle_t s_ws_hd[MAX_WS_CLIENTS];       /* por cuál de los dos servidores entró */
 static uint32_t       s_ws_sent   = 0;
 static uint32_t       s_ws_err    = 0;
 
 /* Buffers para enviar cascada 0x27 (495 B) y telemetría rápida RIG (20 B) por WebSocket sin bloquear Core 1 */
 static uint8_t        s_ws_scope_pkt[4 + 8 + 8 + LINK_SCOPE_BINS]; /* 495 B */
-static volatile bool  s_ws_scope_busy = false;
-static uint8_t        s_ws_rig_pkt[20]; /* 'R','I','G', mode, filt, data, ptt, ok, freq_hz(u64 LE), smeter(u16 LE), swr(u16 LE) */
-static volatile bool  s_ws_rig_busy = false;
+static atomic_int     s_ws_scope_busy = 0;      /* servidores a los que les falta enviarlo */
+static uint8_t        s_ws_rig_pkt[32]; /* + po, alc, comp, id (u16 LE), sql, ovf, 0, 0 · 'R','I','G', mode, filt, data, ptt, ok, freq_hz(u64 LE), smeter(u16 LE), swr(u16 LE) */
+static atomic_int     s_ws_rig_busy = 0;      /* servidores a los que les falta enviarlo */
 static uint32_t       s_ws_rig_last_ms = 0;
 static uint64_t       s_ws_rig_last_freq = 0;
 
 /* WebSocket dedicado /ws/audio (RX 652 B PCM16 @ 16kHz + TX ATX) */
 static int            s_aud_ws_fds[MAX_WS_CLIENTS] = { -1, -1, -1, -1 };
+static httpd_handle_t s_aud_ws_hd[MAX_WS_CLIENTS];
 static uint8_t        s_aud_ws_err[MAX_WS_CLIENTS] = { 0, 0, 0, 0 };
 static uint8_t        s_aud_ws_pkt[LINK_AUDIO_PKT_BYTES];
-static volatile bool  s_aud_ws_busy = false;
+static atomic_int     s_aud_ws_busy = 0;      /* servidores a los que les falta enviarlo */
 static uint32_t       s_aud_ws_sent = 0;
+
+/* Cada conexión la atiende solo la tarea de su servidor: así nunca escriben dos a la vez en la misma (con TLS la rompería) */
+static void queue_both(httpd_work_fn_t fn, atomic_int *busy)
+{
+    httpd_handle_t h[2] = { s_httpd, s_https };
+    atomic_store(busy, (h[0] != NULL) + (h[1] != NULL));
+    for (int i = 0; i < 2; i++)
+        if (h[i] && httpd_queue_work(h[i], fn, h[i]) != ESP_OK) atomic_fetch_sub(busy, 1);
+}
 
 static int aud_ws_count(void)
 {
@@ -75,12 +100,17 @@ static int aud_ws_count(void)
     for (int i = 0; i < MAX_WS_CLIENTS; i++) if (s_aud_ws_fds[i] >= 0) n++;
     return n;
 }
-static void aud_ws_add(int fd)
+static void aud_ws_add(httpd_handle_t hd, int fd)
 {
     for (int i = 0; i < MAX_WS_CLIENTS; i++) if (s_aud_ws_fds[i] == fd) { s_aud_ws_err[i] = 0; link_audio_set_rx_clients(aud_ws_count()); return; }
-    for (int i = 0; i < MAX_WS_CLIENTS; i++) if (s_aud_ws_fds[i] < 0) { s_aud_ws_fds[i] = fd; s_aud_ws_err[i] = 0; link_audio_set_rx_clients(aud_ws_count()); return; }
-    s_aud_ws_fds[0] = fd; s_aud_ws_err[0] = 0;
+    for (int i = 0; i < MAX_WS_CLIENTS; i++) if (s_aud_ws_fds[i] < 0) { s_aud_ws_hd[i] = hd; s_aud_ws_fds[i] = fd; s_aud_ws_err[i] = 0; link_audio_set_rx_clients(aud_ws_count()); return; }
+    s_aud_ws_hd[0] = hd; s_aud_ws_fds[0] = fd; s_aud_ws_err[0] = 0;
     link_audio_set_rx_clients(aud_ws_count());
+}
+static bool aud_ws_has(int fd)
+{
+    for (int i = 0; i < MAX_WS_CLIENTS; i++) if (s_aud_ws_fds[i] == fd) return true;
+    return false;
 }
 static void aud_ws_del(int fd)
 {
@@ -90,8 +120,7 @@ static void aud_ws_del(int fd)
 
 static void aud_ws_send_work(void *arg)
 {
-    (void)arg;
-    if (!s_httpd) { s_aud_ws_busy = false; return; }
+    httpd_handle_t hd = arg;
     httpd_ws_frame_t pkt = {
         .final   = true,
         .type    = HTTPD_WS_TYPE_BINARY,
@@ -100,12 +129,12 @@ static void aud_ws_send_work(void *arg)
     };
     for (int i = 0; i < MAX_WS_CLIENTS; i++) {
         int fd = s_aud_ws_fds[i];
-        if (fd < 0) continue;
-        if (httpd_ws_get_fd_info(s_httpd, fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
+        if (fd < 0 || s_aud_ws_hd[i] != hd) continue;
+        if (httpd_ws_get_fd_info(hd, fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
             if (++s_aud_ws_err[i] > 8) { s_aud_ws_fds[i] = -1; s_aud_ws_err[i] = 0; }
             continue;
         }
-        if (httpd_ws_send_frame_async(s_httpd, fd, &pkt) == ESP_OK) {
+        if (httpd_ws_send_frame_async(hd, fd, &pkt) == ESP_OK) {
             s_aud_ws_sent++;
             s_aud_ws_err[i] = 0;
         } else if (++s_aud_ws_err[i] > 5) {
@@ -114,27 +143,25 @@ static void aud_ws_send_work(void *arg)
         }
     }
     link_audio_set_rx_clients(aud_ws_count());
-    s_aud_ws_busy = false;
+    atomic_fetch_sub(&s_aud_ws_busy, 1);
 }
 
 static void on_audio_rx_frame(const uint8_t *pkt, size_t len)
 {
     if (!s_httpd || !pkt || len != sizeof(s_aud_ws_pkt) || aud_ws_count() == 0 || s_aud_ws_busy) return;
-    s_aud_ws_busy = true;
     memcpy(s_aud_ws_pkt, pkt, len);
-    if (httpd_queue_work(s_httpd, aud_ws_send_work, NULL) != ESP_OK) {
-        s_aud_ws_busy = false;
-    }
+    queue_both(aud_ws_send_work, &s_aud_ws_busy);
 }
 
-static void ws_add_fd(int fd)
+static void ws_add_fd(httpd_handle_t hd, int fd)
 {
     for (int i = 0; i < MAX_WS_CLIENTS; i++) {
         if (s_ws_fds[i] == fd) return;
     }
     for (int i = 0; i < MAX_WS_CLIENTS; i++) {
-        if (s_ws_fds[i] < 0) { s_ws_fds[i] = fd; return; }
+        if (s_ws_fds[i] < 0) { s_ws_hd[i] = hd; s_ws_fds[i] = fd; return; }
     }
+    s_ws_hd[0] = hd;
     s_ws_fds[0] = fd;
 }
 
@@ -156,6 +183,7 @@ static int ws_count_clients(void)
 
 static void gen_token_and_save(void)
 {
+    for (int i = 0; i < MAX_WS_CLIENTS; i++) s_aud_ws_fds[i] = -1;      /* cerrar sesiones corta también el audio */
     uint32_t r0 = esp_random(), r1 = esp_random(), r2 = esp_random(), r3 = esp_random();
     snprintf(s_token, sizeof(s_token), "%08" PRIx32 "%08" PRIx32 "%08" PRIx32 "%08" PRIx32, r0, r1, r2, r3);
     nvs_handle_t h;
@@ -183,7 +211,7 @@ static void web_nvs_load(void)
 
 esp_err_t link_web_set_password(const char *new_pass)
 {
-    if (!new_pass || strlen(new_pass) < 4 || strlen(new_pass) >= sizeof(s_pass)) {
+    if (!new_pass || strlen(new_pass) < 8 || strlen(new_pass) >= sizeof(s_pass)) {
         return ESP_ERR_INVALID_ARG;
     }
     strncpy(s_pass, new_pass, sizeof(s_pass) - 1);
@@ -197,6 +225,8 @@ esp_err_t link_web_set_password(const char *new_pass)
     gen_token_and_save(); /* rota el token en NVS e invalida todas las sesiones recordadas */
     return ESP_OK;
 }
+
+bool link_web_check_password(const char *pass) { return pass && s_pass[0] && strcmp(pass, s_pass) == 0; }
 
 bool link_web_is_running(void) { return s_httpd != NULL; }
 
@@ -257,6 +287,37 @@ static esp_err_t send_json_obj(httpd_req_t *req, cJSON *obj)
     return err;
 }
 
+/* Trabajos largos (tarjeta, actualizar): en su tarea, para que la web y el PTT sigan respondiendo */
+typedef struct { httpd_req_t *r; esp_err_t (*fn)(httpd_req_t *); } slow_job_t;
+static QueueHandle_t s_slow_q;
+
+static void slow_task(void *arg)
+{
+    (void)arg;
+    slow_job_t w;
+    for (;;) {
+        if (xQueueReceive(s_slow_q, &w, portMAX_DELAY) != pdTRUE) continue;
+        httpd_handle_t hd = w.r->handle;
+        int fd = httpd_req_to_sockfd(w.r);
+        esp_err_t e = w.fn(w.r);
+        httpd_req_async_handler_complete(w.r);
+        if (e != ESP_OK) httpd_sess_trigger_close(hd, fd);      /* a medias: que el navegador vea que ha fallado */
+    }
+}
+
+static esp_err_t run_slow(httpd_req_t *req, esp_err_t (*fn)(httpd_req_t *))
+{
+    slow_job_t w = { .fn = fn };
+    if (!s_slow_q || uxQueueSpacesAvailable(s_slow_q) == 0) {
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"err\":\"busy\"}");
+    }
+    if (httpd_req_async_handler_begin(req, &w.r) != ESP_OK) return ESP_FAIL;
+    if (xQueueSend(s_slow_q, &w, 0) != pdTRUE) { httpd_req_async_handler_complete(w.r); return ESP_FAIL; }
+    return ESP_OK;
+}
+
 static void url_decode(char *dst, size_t cap, const char *src)
 {
     size_t k = 0;
@@ -277,8 +338,8 @@ static void url_decode(char *dst, size_t cap, const char *src)
 /* ---- WebSocket async scope broadcast ---- */
 static void ws_send_scope_work(void *arg)
 {
-    (void)arg;
-    if (s_httpd) {
+    httpd_handle_t hd = arg;
+    if (hd) {
         httpd_ws_frame_t pkt = {
             .type    = HTTPD_WS_TYPE_BINARY,
             .payload = s_ws_scope_pkt,
@@ -286,12 +347,12 @@ static void ws_send_scope_work(void *arg)
         };
         for (int i = 0; i < MAX_WS_CLIENTS; i++) {
             int fd = s_ws_fds[i];
-            if (fd < 0) continue;
-            if (httpd_ws_get_fd_info(s_httpd, fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
+            if (fd < 0 || s_ws_hd[i] != hd) continue;
+            if (httpd_ws_get_fd_info(hd, fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
                 s_ws_fds[i] = -1;
                 continue;
             }
-            if (httpd_ws_send_frame_async(s_httpd, fd, &pkt) == ESP_OK) {
+            if (httpd_ws_send_frame_async(hd, fd, &pkt) == ESP_OK) {
                 s_ws_sent++;
             } else {
                 s_ws_err++;
@@ -299,13 +360,13 @@ static void ws_send_scope_work(void *arg)
             }
         }
     }
-    s_ws_scope_busy = false;
+    atomic_fetch_sub(&s_ws_scope_busy, 1);
 }
 
 static void ws_send_rig_work(void *arg)
 {
-    (void)arg;
-    if (s_httpd) {
+    httpd_handle_t hd = arg;
+    if (hd) {
         httpd_ws_frame_t pkt = {
             .type    = HTTPD_WS_TYPE_BINARY,
             .payload = s_ws_rig_pkt,
@@ -313,18 +374,18 @@ static void ws_send_rig_work(void *arg)
         };
         for (int i = 0; i < MAX_WS_CLIENTS; i++) {
             int fd = s_ws_fds[i];
-            if (fd < 0) continue;
-            if (httpd_ws_get_fd_info(s_httpd, fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
+            if (fd < 0 || s_ws_hd[i] != hd) continue;
+            if (httpd_ws_get_fd_info(hd, fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
                 s_ws_fds[i] = -1;
                 continue;
             }
-            if (httpd_ws_send_frame_async(s_httpd, fd, &pkt) != ESP_OK) {
+            if (httpd_ws_send_frame_async(hd, fd, &pkt) != ESP_OK) {
                 s_ws_err++;
                 s_ws_fds[i] = -1;
             }
         }
     }
-    s_ws_rig_busy = false;
+    atomic_fetch_sub(&s_ws_rig_busy, 1);
 }
 
 static void on_fast_rig_update(const link_radio_state_t *st)
@@ -336,7 +397,6 @@ static void on_fast_rig_update(const link_radio_state_t *st)
     if ((now - s_ws_rig_last_ms) < (freq_changed ? 20u : 50u)) return;
     s_ws_rig_last_ms   = now;
     s_ws_rig_last_freq = st->freq_hz;
-    s_ws_rig_busy      = true;
 
     s_ws_rig_pkt[0] = 'R';
     s_ws_rig_pkt[1] = 'I';
@@ -349,16 +409,19 @@ static void on_fast_rig_update(const link_radio_state_t *st)
     memcpy(s_ws_rig_pkt + 8,  &st->freq_hz, 8);
     memcpy(s_ws_rig_pkt + 16, &st->smeter,  2);
     memcpy(s_ws_rig_pkt + 18, &st->swr,     2);
-    if (httpd_queue_work(s_httpd, ws_send_rig_work, NULL) != ESP_OK) {
-        s_ws_rig_busy = false;
-    }
+    memcpy(s_ws_rig_pkt + 20, &st->po,      2);
+    memcpy(s_ws_rig_pkt + 22, &st->alc,     2);
+    memcpy(s_ws_rig_pkt + 24, &st->comp_m,  2);
+    memcpy(s_ws_rig_pkt + 26, &st->id_m,    2);
+    s_ws_rig_pkt[28] = st->sql_open;
+    s_ws_rig_pkt[29] = st->ovf;
+    queue_both(ws_send_rig_work, &s_ws_rig_busy);
 }
 
 static void on_scope_sweep(uint8_t center_mode, uint64_t start_hz, uint64_t end_hz,
                            const uint8_t bins[LINK_SCOPE_BINS])
 {
     if (!s_httpd || ws_count_clients() == 0 || s_ws_scope_busy) return;
-    s_ws_scope_busy = true;
     s_ws_scope_pkt[0] = 'S';
     s_ws_scope_pkt[1] = 'C';
     s_ws_scope_pkt[2] = 'P';
@@ -366,12 +429,46 @@ static void on_scope_sweep(uint8_t center_mode, uint64_t start_hz, uint64_t end_
     memcpy(s_ws_scope_pkt + 4,  &start_hz, 8);
     memcpy(s_ws_scope_pkt + 12, &end_hz,   8);
     memcpy(s_ws_scope_pkt + 20, bins, LINK_SCOPE_BINS);
-    if (httpd_queue_work(s_httpd, ws_send_scope_work, NULL) != ESP_OK) {
-        s_ws_scope_busy = false;
-    }
+    queue_both(ws_send_scope_work, &s_ws_scope_busy);
 }
 
 /* ---- GET / (SPA embebida en Flash) ---- */
+static esp_err_t h_panel(httpd_req_t *req)
+{
+    size_t len = (size_t)(panel_html_end - panel_html_start);
+    if (len > 0 && panel_html_start[len - 1] == '\0') len--;
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    return httpd_resp_send(req, (const char *)panel_html_start, (ssize_t)len);
+}
+
+static esp_err_t h_js(httpd_req_t *req)
+{
+    bool x = req->user_ctx != NULL;
+    const uint8_t *a = x ? extra_js_start : ingles_js_start, *b = x ? extra_js_end : ingles_js_end;
+    size_t len = (size_t)(b - a);
+    if (len > 0 && a[len - 1] == '\0') len--;
+    httpd_resp_set_type(req, "text/javascript; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    return httpd_resp_send(req, (const char *)a, (ssize_t)len);
+}
+
+static esp_err_t h_manifest(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "application/manifest+json");
+    return httpd_resp_sendstr(req,
+        "{\"name\":\"LINCE Web\",\"short_name\":\"LINCE\",\"start_url\":\"/panel\",\"scope\":\"/\",\"display\":\"fullscreen\","
+        "\"background_color\":\"#000000\",\"theme_color\":\"#000000\",\"icons\":[{\"src\":\"/icono.svg\",\"sizes\":\"any\",\"type\":\"image/svg+xml\"}]}");
+}
+
+static esp_err_t h_icono(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "image/svg+xml");
+    return httpd_resp_sendstr(req,
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='18' fill='#06121c'/>"
+        "<path d='M8 70 L24 66 L34 30 L44 68 L54 50 L64 68 L74 20 L82 66 L92 70' fill='none' stroke='#3fc8ff' stroke-width='6' stroke-linejoin='round'/></svg>");
+}
+
 static esp_err_t h_index(httpd_req_t *req)
 {
     size_t len = (size_t)(index_html_end - index_html_start);
@@ -394,14 +491,32 @@ static esp_err_t h_login(httpd_req_t *req)
         cJSON_Delete(j);
         return send_json_obj(req, res);
     }
+    /* Probar claves sin parar no vale: a partir del quinto fallo hay que esperar, cada vez más (hasta 5 minutos) */
+    static uint32_t fails;
+    static int64_t  wait_until;
+    int64_t now = esp_timer_get_time();
+    if (now < wait_until) {
+        cJSON_AddBoolToObject(res, "ok", false);
+        cJSON_AddStringToObject(res, "err", "wait");
+        cJSON_AddNumberToObject(res, "wait_s", (double)((wait_until - now) / 1000000 + 1));
+        if (j) cJSON_Delete(j);
+        httpd_resp_set_status(req, "429 Too Many Requests");
+        return send_json_obj(req, res);
+    }
     const cJSON *pw = j ? cJSON_GetObjectItem(j, "pass") : NULL;
     if (cJSON_IsString(pw) && strcmp(pw->valuestring, s_pass) == 0) {
         if (s_token[0] == '\0') gen_token();
+        fails = 0;
         cJSON_AddBoolToObject(res, "ok", true);
         cJSON_AddStringToObject(res, "token", s_token);
     } else {
         cJSON_AddBoolToObject(res, "ok", false);
         cJSON_AddStringToObject(res, "err", "bad_password");
+        if (++fails >= 5) {
+            uint32_t w = 5u << (fails - 5 > 6 ? 6 : fails - 5);
+            wait_until = now + (int64_t)(w > 300 ? 300 : w) * 1000000;
+            ESP_LOGW(TAG, "Claves malas seguidas: %u", (unsigned)fails);
+        }
     }
     if (j) cJSON_Delete(j);
     return send_json_obj(req, res);
@@ -435,6 +550,8 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON *r = cJSON_CreateObject();
     time_t now_t = 0; time(&now_t);
     cJSON_AddBoolToObject(r, "authed", is_req_authed(req));
+    if (is_req_authed(req)) cJSON_AddBoolToObject(r, "def_pass", strcmp(s_pass, DEFAULT_PASS) == 0);
+    cJSON_AddBoolToObject(r, "https", s_https != NULL);
     cJSON_AddBoolToObject(r, "ntp_ok", now_t > 1700000000L);
     cJSON_AddNumberToObject(r, "ntp_epoch", (double)now_t);
     cJSON_AddNumberToObject(r, "uptime_s", (double)(esp_timer_get_time() / 1000000ULL));
@@ -471,6 +588,20 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddNumberToObject(rad, "sql", rst.sql_lvl);
     cJSON_AddNumberToObject(rad, "nr_lvl", rst.nr_lvl);
     cJSON_AddNumberToObject(rad, "nb_lvl", rst.nb_lvl);
+    cJSON_AddNumberToObject(rad, "comp_m", rst.comp_m);
+    cJSON_AddNumberToObject(rad, "id", rst.id_m);
+    cJSON_AddNumberToObject(rad, "pbt1", rst.pbt1);
+    cJSON_AddNumberToObject(rad, "pbt2", rst.pbt2);
+    cJSON_AddNumberToObject(rad, "bw", rst.bw);
+    cJSON_AddNumberToObject(rad, "comp", rst.comp);
+    cJSON_AddNumberToObject(rad, "mon", rst.mon);
+    cJSON_AddNumberToObject(rad, "vox", rst.vox);
+    cJSON_AddNumberToObject(rad, "bkin", rst.bkin);
+    cJSON_AddNumberToObject(rad, "sql_open", rst.sql_open);
+    cJSON_AddNumberToObject(rad, "ovf", rst.ovf);
+    cJSON_AddNumberToObject(rad, "other_freq", (double)rst.other_hz);
+    cJSON_AddNumberToObject(rad, "other_mode", rst.other_mode);
+    cJSON_AddNumberToObject(rad, "tx_freq", (double)rst.tx_hz);
     cJSON_AddNumberToObject(rad, "rfpwr", rst.rfpwr_lvl);
     cJSON_AddStringToObject(rad, "port", cfg.port == LINK_PORT_USB ? "usb" : "remote");
     cJSON_AddNumberToObject(rad, "baud", cfg.baud);
@@ -536,6 +667,7 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddNumberToObject(sc, "div1", sst.div1_cnt);
     cJSON_AddNumberToObject(sc, "fps", (double)sst.fps_x10 / 10.0);
     cJSON_AddNumberToObject(sc, "sweeps", sst.sweeps_total);
+    cJSON_AddNumberToObject(sc, "bad", sst.bad_sweeps);
     cJSON_AddNumberToObject(sc, "ws_clients", ws_count_clients());
     cJSON_AddNumberToObject(sc, "ws_sent", s_ws_sent);
     cJSON_AddNumberToObject(sc, "ws_err", s_ws_err);
@@ -574,6 +706,7 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddNumberToObject(au, "ws_sent", s_aud_ws_sent);
     cJSON_AddBoolToObject(au, "tx_armed", ast.tx_armed);
     cJSON_AddBoolToObject(au, "ptt", ast.ptt_active);
+    cJSON_AddBoolToObject(au, "ptt_releasing", ast.ptt_releasing);
     cJSON_AddBoolToObject(au, "wd_trip", ast.watchdog_tripped);
     cJSON_AddNumberToObject(au, "tot_s", ast.tot_sec);
 
@@ -828,6 +961,7 @@ static esp_err_t h_apps_exit(httpd_req_t *req)
 /* ---- GET /api/leido?from=<n> (drena en ráfaga las 8 líneas de LEIDO) ---- */
 static esp_err_t h_leido(httpd_req_t *req)
 {
+    if (!check_auth(req)) return ESP_OK;
     uint32_t from = 0xFFFFFFFFu;
     char q[64] = {0};
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) {
@@ -983,7 +1117,7 @@ static esp_err_t h_sd_ls(httpd_req_t *req)
 }
 
 /* ---- GET /api/sd/download?path=... (streaming seguro, bloquea mod.dat/7300_143.dat) ---- */
-static esp_err_t h_sd_download(httpd_req_t *req)
+static esp_err_t sd_download_job(httpd_req_t *req)
 {
     if (!check_auth(req)) return ESP_OK;
     char path[48] = {0};
@@ -1021,19 +1155,31 @@ static esp_err_t h_sd_download(httpd_req_t *req)
     snprintf(disp, sizeof(disp), "attachment; filename=\"%s\"", path);
     httpd_resp_set_hdr(req, "Content-Disposition", disp);
 
+    char szh[16];
+    snprintf(szh, sizeof(szh), "%" PRIu32, fsz);
+    httpd_resp_set_hdr(req, "X-File-Size", szh);
+
     uint32_t off = 0;
     uint8_t buf[LB_SD_READ_MAX];
-    while (off < 262144u) { /* tope seguro 256 kB por descarga web */
+    bool ok = true;
+    for (uint32_t k = 1; off < fsz; k++) {
         uint8_t st = 0;
         int got = 0;
         int rc = lb_sd_read_chunk(c, path, off, LB_SD_READ_MAX, &st, buf, &got);
-        if (rc != LB_RES_OK || st == LB_ST_EOF || got <= 0) break;
-        if (httpd_resp_send_chunk(req, (const char *)buf, got) != ESP_OK) break;
+        if (rc != LB_RES_OK || st != LB_ST_OK || got <= 0) { ok = false; break; }
+        if (httpd_resp_send_chunk(req, (const char *)buf, got) != ESP_OK) { ok = false; break; }
         off += (uint32_t)got;
+        if (k % 8 == 0) {                        /* se suelta el bus: la pantalla y los medidores siguen vivos */
+            link_bus_unlock();
+            vTaskDelay(pdMS_TO_TICKS(4));
+            if (!link_bus_lock(15000)) return ESP_FAIL;
+        }
     }
     link_bus_unlock();
+    if (!ok) { ESP_LOGW(TAG, "Descarga cortada: %s, %" PRIu32 " de %" PRIu32, path, off, fsz); return ESP_FAIL; }
     return httpd_resp_send_chunk(req, NULL, 0);
 }
+static esp_err_t h_sd_download(httpd_req_t *req) { return check_auth(req) ? run_slow(req, sd_download_job) : ESP_OK; }
 
 /* ---- POST /api/sd/adif/append (añade un registro ADIF a LINCELOG.ADI o archivo .ADI en la SD vía LINCE-BUS 0x22) ---- */
 static bool is_adif_filename(const char *p)
@@ -1046,7 +1192,7 @@ static bool is_adif_filename(const char *p)
     return (strcasecmp(dot, ".adi") == 0 || strcasecmp(dot, ".adif") == 0);
 }
 
-static esp_err_t h_sd_adif_append(httpd_req_t *req)
+static esp_err_t sd_adif_append_job(httpd_req_t *req)
 {
     if (!check_auth(req)) return ESP_OK;
     cJSON *j = read_json_body(req);
@@ -1101,7 +1247,7 @@ static esp_err_t h_sd_adif_append(httpd_req_t *req)
     }
 
     bool has_existing = (!overwrite && st0 == LB_ST_OK && old_sz > 0);
-    if (has_existing && old_sz > 262144u) {
+    if (has_existing && old_sz > 1048576u) {
         link_bus_unlock();
         cJSON_Delete(j);
         cJSON_AddBoolToObject(res, "ok", false);
@@ -1130,9 +1276,10 @@ static esp_err_t h_sd_adif_append(httpd_req_t *req)
             uint8_t ask = (uint8_t)((old_sz - cur_len > LB_SD_READ_MAX) ? LB_SD_READ_MAX : (old_sz - cur_len));
             int rc = lb_sd_read_chunk(c, file, cur_len, ask, &rst, buf + cur_len, &got);
             if (rc != LB_RES_OK) { read_ok = false; break; }
-            if (rst == LB_ST_EOF || got <= 0) break;
+            if (rst != LB_ST_OK || got <= 0) break;
             cur_len += (uint32_t)got;
         }
+        if (cur_len != old_sz) read_ok = false;      /* leído a medias: escribirlo recortaría el log */
     } else {
         memcpy(buf, LINCE_ADIF_HDR, strlen(LINCE_ADIF_HDR));
         cur_len = (uint32_t)strlen(LINCE_ADIF_HDR);
@@ -1173,6 +1320,8 @@ static esp_err_t h_sd_adif_append(httpd_req_t *req)
     cJSON_Delete(j);
     return send_json_obj(req, res);
 }
+
+static esp_err_t h_sd_adif_append(httpd_req_t *req) { return check_auth(req) ? run_slow(req, sd_adif_append_job) : ESP_OK; }
 
 /* ---- GET /api/cluster/spots y POST /api/cluster/config ---- */
 static esp_err_t h_cluster_spots(httpd_req_t *req)
@@ -1450,6 +1599,7 @@ static void mems_nvs_save(void)
 
 static esp_err_t h_memories_get(httpd_req_t *req)
 {
+    if (!check_auth(req)) return ESP_OK;
     cJSON *res = cJSON_CreateObject();
     cJSON_AddBoolToObject(res, "ok", true);
     cJSON *arr = cJSON_AddArrayToObject(res, "mems");
@@ -1541,6 +1691,7 @@ static esp_err_t h_config(httpd_req_t *req)
         if ((v = cJSON_GetObjectItem(j, "baud")) && cJSON_IsNumber(v)) link_set_baud((uint32_t)v->valueint);
         if ((v = cJSON_GetObjectItem(j, "addr")) && cJSON_IsNumber(v)) link_set_radio_addr((uint8_t)v->valueint);
         if ((v = cJSON_GetObjectItem(j, "txinv")) && cJSON_IsBool(v)) link_set_tx_inv(cJSON_IsTrue(v));
+        if ((v = cJSON_GetObjectItem(j, "remote_mask")) && cJSON_IsNumber(v)) link_remote_set_mask((uint8_t)v->valueint);
         if ((v = cJSON_GetObjectItem(j, "hid_en")) && cJSON_IsBool(v)) link_hid_set_enabled(cJSON_IsTrue(v));
         if ((v = cJSON_GetObjectItem(j, "hid_sens")) && cJSON_IsNumber(v)) link_hid_set_sens((uint8_t)v->valueint);
         if ((v = cJSON_GetObjectItem(j, "hid_layout")) && cJSON_IsString(v)) {
@@ -1572,7 +1723,7 @@ static esp_err_t h_ws(httpd_req_t *req)
 {
     int fd = httpd_req_to_sockfd(req);
     if (req->method == HTTP_GET) {
-        ws_add_fd(fd);
+        ws_add_fd(req->handle, fd);
         ESP_LOGI(TAG, "WebSocket conectado (fd=%d, total=%d)", fd, ws_count_clients());
         return ESP_OK;
     }
@@ -1592,7 +1743,7 @@ static esp_err_t h_ws(httpd_req_t *req)
     pkt.payload = buf;
     if (httpd_ws_recv_frame(req, &pkt, pkt.len) == ESP_OK && pkt.type == HTTPD_WS_TYPE_TEXT) {
         buf[pkt.len] = '\0';
-        ws_add_fd(fd);
+        ws_add_fd(req->handle, fd);
         if (strcmp((const char *)buf, "ping") == 0) return ESP_OK;
         /* Permite recibir gamepad rápido por WS: {"t":"pad","tk":"...","p":0,"b":16,"lx":0,"ly":0} */
         cJSON *j = cJSON_Parse((const char *)buf);
@@ -1639,7 +1790,9 @@ static esp_err_t h_tx_arm(httpd_req_t *req)
         uint16_t tot = (cJSON_IsNumber(jt) && jt->valueint >= 15 && jt->valueint <= 300) ? (uint16_t)jt->valueint : 60;
         if (cJSON_IsBool(ja)) {
             if (cJSON_IsTrue(ja)) {
-                if (cJSON_IsString(jc) && strcmp(jc->valuestring, "DUMMY_LOAD") == 0) {
+                if (strcmp(s_pass, DEFAULT_PASS) == 0) {
+                    cJSON_AddStringToObject(res, "err", "default_password");
+                } else if (cJSON_IsString(jc) && strcmp(jc->valuestring, "DUMMY_LOAD") == 0) {
                     link_audio_set_tx_armed(true, tot);
                     ok = true;
                 } else {
@@ -1772,10 +1925,13 @@ static esp_err_t h_ws_audio(httpd_req_t *req)
 {
     int fd = httpd_req_to_sockfd(req);
     if (req->method == HTTP_GET) {
-        aud_ws_add(fd);
+        aud_ws_del(fd);
+        if (!is_req_authed(req)) { ESP_LOGW(TAG, "WS Audio sin clave: cerrado"); return ESP_FAIL; }
+        aud_ws_add(req->handle, fd);
         ESP_LOGI(TAG, "WS Audio conectado (fd=%d, total=%d)", fd, aud_ws_count());
         return ESP_OK;
     }
+    if (!aud_ws_has(fd)) return ESP_FAIL;       /* no entró con clave, o se cerró la sesión */
     httpd_ws_frame_t pkt = { .type = HTTPD_WS_TYPE_BINARY };
     if (httpd_ws_recv_frame(req, &pkt, 0) != ESP_OK) {
         aud_ws_del(fd);
@@ -1791,7 +1947,6 @@ static esp_err_t h_ws_audio(httpd_req_t *req)
     if (!buf) return ESP_OK;
     pkt.payload = buf;
     if (httpd_ws_recv_frame(req, &pkt, pkt.len) == ESP_OK) {
-        aud_ws_add(fd);
         /* Trama binaria TX: 'A','T','X',1 + PCM16 mono @ 16 kHz */
         if (pkt.type == HTTPD_WS_TYPE_BINARY && pkt.len > 4 &&
             buf[0] == 'A' && buf[1] == 'T' && buf[2] == 'X') {
@@ -1801,6 +1956,169 @@ static esp_err_t h_ws_audio(httpd_req_t *req)
     }
     free(buf);
     return ESP_OK;
+}
+
+/* ---- La placa: registro, USB, copia de ajustes y actualizar ---- */
+static esp_err_t h_sys_log(httpd_req_t *req)  { return check_auth(req) ? send_json_obj(req, link_sys_log_json()) : ESP_OK; }
+static esp_err_t h_usb(httpd_req_t *req)      { return check_auth(req) ? send_json_obj(req, link_sys_usb_json()) : ESP_OK; }
+static esp_err_t h_backup(httpd_req_t *req)   { return check_auth(req) ? send_json_obj(req, link_sys_backup_json()) : ESP_OK; }
+
+static void restart_task(void *arg) { (void)arg; vTaskDelay(pdMS_TO_TICKS(900)); esp_restart(); }
+static void restart_soon(void) { xTaskCreate(restart_task, "reinicio", 2048, NULL, 5, NULL); }
+
+static esp_err_t h_restore(httpd_req_t *req)
+{
+    if (!check_auth(req)) return ESP_OK;
+    cJSON *res = cJSON_CreateObject();
+    char err[64] = "archivo demasiado grande";
+    int n = -1, len = req->content_len;
+    char *b = (len > 0 && len <= 32768) ? malloc((size_t)len + 1) : NULL;
+    if (b) {
+        int got = 0, r = 0;
+        while (got < len && (r = httpd_req_recv(req, b + got, (size_t)(len - got))) > 0) got += r;
+        b[got] = '\0';
+        cJSON *j = got == len ? cJSON_Parse(b) : NULL;
+        if (j) n = link_sys_restore_json(j, err, sizeof(err)); else strcpy(err, "no es un archivo JSON");
+        cJSON_Delete(j);
+        free(b);
+    }
+    cJSON_AddBoolToObject(res, "ok", n > 0);
+    cJSON_AddNumberToObject(res, "n", n > 0 ? n : 0);
+    if (n <= 0) cJSON_AddStringToObject(res, "err", err);
+    else restart_soon();
+    return send_json_obj(req, res);
+}
+
+static esp_err_t ota_job(httpd_req_t *req)
+{
+    size_t left = req->content_len;
+    const char *err = link_sys_ota_begin(left);
+    bool begun = err == NULL;
+    uint8_t *b = malloc(4096);
+    if (!b && !err) err = "sin memoria";
+    int idle = 0;
+    while (!err && left) {
+        size_t k = 0, want = left < 4096 ? left : 4096;
+        while (k < want) {                       /* trozos enteros: el primero lleva la ficha del programa */
+            int r = httpd_req_recv(req, (char *)b + k, want - k);
+            if (r == HTTPD_SOCK_ERR_TIMEOUT && ++idle < 6) continue;
+            if (r <= 0) break;
+            idle = 0;
+            k += (size_t)r;
+        }
+        if (k < want) { err = "se ha cortado la conexión"; break; }
+        err = link_sys_ota_write(b, k);
+        left -= k;
+    }
+    free(b);
+    if (!err) err = link_sys_ota_end();
+    else if (begun) link_sys_ota_abort();
+    cJSON *res = cJSON_CreateObject();
+    cJSON_AddBoolToObject(res, "ok", err == NULL);
+    if (err) cJSON_AddStringToObject(res, "err", err);
+    esp_err_t e = send_json_obj(req, res);
+    if (!err) restart_soon();
+    return err ? ESP_FAIL : e;                   /* con error puede quedar archivo por leer: se cierra */
+}
+static esp_err_t h_ota(httpd_req_t *req)
+{
+    if (!check_auth(req)) return ESP_FAIL;
+    if (strcmp(s_pass, DEFAULT_PASS) == 0) {
+        httpd_resp_set_type(req, "application/json");
+        httpd_resp_sendstr(req, "{\"ok\":false,\"err\":\"cambia antes la clave de fábrica\"}");
+        return ESP_FAIL;
+    }
+    return run_slow(req, ota_job);
+}
+
+/* ---- Memorias de la radio (CI-V 1A 00) y registro de bandas (1A 01), tal cual, en hexadecimal ---- */
+static esp_err_t h_radio_mem(httpd_req_t *req)
+{
+    if (!check_auth(req)) return ESP_OK;
+    cJSON *res = cJSON_CreateObject();
+    link_config_t cfg;
+    link_get_config(&cfg);
+    uint8_t f[64] = { 0xFE, 0xFE, cfg.radio_addr, 0xE0, 0x1A, 0x00 }, rsp[80];
+    int n = 6, ch = 0;
+    bool ok = false;
+    if (req->method == HTTP_GET) {               /* ?ch=1..99, o ?band=1..11&reg=1..3 */
+        char q[64] = { 0 }, v[8] = { 0 };
+        httpd_req_get_url_query_str(req, q, sizeof(q));
+        if (httpd_query_key_value(q, "ch", v, sizeof(v)) == ESP_OK && (ch = atoi(v)) >= 1 && ch <= 99) {
+            f[n++] = 0x00;
+            f[n++] = (uint8_t)(ch / 10 << 4 | ch % 10);
+        } else if (httpd_query_key_value(q, "band", v, sizeof(v)) == ESP_OK && (ch = atoi(v)) >= 1 && ch <= 11) {
+            int rg = httpd_query_key_value(q, "reg", v, sizeof(v)) == ESP_OK ? atoi(v) : 1;
+            f[5] = 0x01;
+            f[n++] = (uint8_t)(ch / 10 << 4 | ch % 10);
+            f[n++] = (uint8_t)(rg >= 1 && rg <= 3 ? rg : 1);
+        } else ch = 0;
+    } else {                                     /* {"ch":n,"hex":"..."}: 39 octetos, o "ff" para borrarla */
+        cJSON *j = read_json_body(req);
+        const cJSON *jc = j ? cJSON_GetObjectItem(j, "ch") : NULL, *jx = j ? cJSON_GetObjectItem(j, "hex") : NULL;
+        size_t L = cJSON_IsString(jx) ? strlen(jx->valuestring) : 0;
+        if (cJSON_IsNumber(jc) && jc->valueint >= 1 && jc->valueint <= 99 && (L == 78 || (L == 2 && strcasecmp(jx->valuestring, "ff") == 0))) {
+            ch = jc->valueint;
+            f[n++] = 0x00;
+            f[n++] = (uint8_t)(ch / 10 << 4 | ch % 10);
+            for (size_t i = 0; i < L; i += 2) {
+                char t[3] = { jx->valuestring[i], jx->valuestring[i + 1], 0 };
+                f[n++] = (uint8_t)strtoul(t, NULL, 16);
+            }
+        }
+        cJSON_Delete(j);
+    }
+    f[n++] = 0xFD;
+    if (ch && !link_civ_is_tx_blocked(f, n) && link_bus_lock(1500)) {
+        int r = link_civ_exchange(f, n, rsp, sizeof(rsp), 400);
+        link_bus_unlock();
+        if (req->method != HTTP_GET) ok = r >= 6 && rsp[4] == 0xFB;
+        else if (r >= 10 && rsp[4] == 0x1A && rsp[5] == f[5] && rsp[6] == f[6] && rsp[7] == f[7]) {
+            char x[160];
+            int k = 0;
+            for (int i = 8; i < r - 1 && k < (int)sizeof(x) - 3; i++) k += sprintf(x + k, "%02x", rsp[i]);
+            cJSON_AddStringToObject(res, "hex", x);
+            ok = true;
+        }
+    }
+    cJSON_AddBoolToObject(res, "ok", ok);
+    cJSON_AddNumberToObject(res, "ch", ch);
+    return send_json_obj(req, res);
+}
+
+/* Al cerrarse una conexión se olvida su número: lo puede heredar otra que no ha puesto la clave */
+static void on_sock_close(httpd_handle_t hd, int fd)
+{
+    (void)hd;
+    aud_ws_del(fd);
+    ws_del_fd(fd);
+    close(fd);
+}
+
+static const httpd_uri_t *s_uris;
+static size_t s_uris_n;
+
+/* Lo mismo por HTTPS. En su tarea: hacer el certificado la primera vez pide mucha pila. Si falla, la web sigue por HTTP */
+static void https_task(void *arg)
+{
+    (void)arg;
+    httpd_handle_t h = NULL;
+    httpd_ssl_config_t sc = HTTPD_SSL_CONFIG_DEFAULT();
+    sc.httpd.max_uri_handlers = 48;
+    sc.httpd.max_open_sockets = 5;
+    sc.httpd.stack_size       = 10240;
+    sc.httpd.core_id          = 0;
+    sc.httpd.lru_purge_enable = true;
+    sc.httpd.ctrl_port        = ESP_HTTPD_DEF_CTRL_PORT + 1;
+    sc.httpd.close_fn         = on_sock_close;
+    if (link_sys_cert(&sc.servercert, &sc.servercert_len, &sc.prvtkey_pem, &sc.prvtkey_len) == ESP_OK &&
+        httpd_ssl_start(&h, &sc) == ESP_OK) {
+        for (size_t i = 0; i < s_uris_n; i++) httpd_register_uri_handler(h, &s_uris[i]);
+        s_https = h;
+    } else {
+        ESP_LOGE(TAG, "HTTPS no arranca; la web sigue en http://");
+    }
+    vTaskDelete(NULL);
 }
 
 esp_err_t link_web_init(void)
@@ -1817,12 +2135,16 @@ esp_err_t link_web_init(void)
     link_civ_register_fast_cb(on_fast_rig_update);
     link_audio_register_rx_cb(on_audio_rx_frame);
 
+    s_slow_q = xQueueCreate(3, sizeof(slow_job_t));
+    xTaskCreatePinnedToCore(slow_task, "web_slow", 6144, NULL, 4, NULL, 0);
+
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 36;
-    cfg.max_open_sockets = 8;
+    cfg.max_uri_handlers = 48;
+    cfg.max_open_sockets = 9;
     cfg.stack_size       = 8192;
     cfg.core_id          = 0;
     cfg.lru_purge_enable = true;
+    cfg.close_fn         = on_sock_close;
 
     esp_err_t err = httpd_start(&s_httpd, &cfg);
     if (err != ESP_OK) {
@@ -1863,12 +2185,28 @@ esp_err_t link_web_init(void)
         { "/api/wifi/config",      HTTP_POST, h_wifi_config,      NULL, false, false, NULL },
         { "/api/cli",              HTTP_POST, h_cli,              NULL, false, false, NULL },
         { "/api/config",           HTTP_POST, h_config,           NULL, false, false, NULL },
+        { "/panel",                HTTP_GET,  h_panel,            NULL, false, false, NULL },
+        { "/extra.js",             HTTP_GET,  h_js,               (void *)1, false, false, NULL },
+        { "/ingles.js",            HTTP_GET,  h_js,               NULL, false, false, NULL },
+        { "/manifest.json",        HTTP_GET,  h_manifest,         NULL, false, false, NULL },
+        { "/icono.svg",            HTTP_GET,  h_icono,            NULL, false, false, NULL },
+        { "/api/sys/log",          HTTP_GET,  h_sys_log,          NULL, false, false, NULL },
+        { "/api/usb",              HTTP_GET,  h_usb,              NULL, false, false, NULL },
+        { "/api/backup",           HTTP_GET,  h_backup,           NULL, false, false, NULL },
+        { "/api/restore",          HTTP_POST, h_restore,          NULL, false, false, NULL },
+        { "/api/ota",              HTTP_POST, h_ota,              NULL, false, false, NULL },
+        { "/api/radio/mem",        HTTP_GET,  h_radio_mem,        NULL, false, false, NULL },
+        { "/api/radio/mem",        HTTP_POST, h_radio_mem,        NULL, false, false, NULL },
         { "/ws",                   HTTP_GET,  h_ws,               NULL, true,  false, NULL },
         { "/ws/audio",             HTTP_GET,  h_ws_audio,         NULL, true,  false, NULL },
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         httpd_register_uri_handler(s_httpd, &uris[i]);
     }
+
+    s_uris = uris;
+    s_uris_n = sizeof(uris) / sizeof(uris[0]);
+    xTaskCreatePinnedToCore(https_task, "web_https", 12288, NULL, 3, NULL, 0);
     ESP_LOGI(TAG, "Servidor LINCE Web HTTP + WS iniciado en puerto 80 (clave NVS configurada)");
     return ESP_OK;
 }

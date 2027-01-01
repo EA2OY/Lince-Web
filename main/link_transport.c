@@ -9,6 +9,7 @@
 #include "link_net.h"
 #include "link_cli.h"
 #include "link_scope.h"
+#include "link_txguard.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -51,6 +52,7 @@ static link_usb_status_t s_usb = {0};
 static volatile civ_mon_mode_t s_mon = CIV_MON_OFF;
 
 static SemaphoreHandle_t    s_bus_mux = NULL;
+static SemaphoreHandle_t    s_tx_mux  = NULL;   /* cada trama sale entera: el PTT OFF puede ir sin esperar el turno del bus */
 static StreamBufferHandle_t s_usb_rx  = NULL;
 static lb_client_t          s_lb;
 
@@ -62,6 +64,7 @@ static link_radio_state_t s_rad = {
     .rfpwr_lvl = 255,
 };
 static uint8_t s_poll_slot = 0;
+#define POLL_SLOTS 9
 
 /* ---- Estado CherryUSB VCP activo ---- */
 typedef enum {
@@ -375,9 +378,8 @@ static esp_err_t uart1_apply_config(void)
 }
 
 /* ---- Callbacks para lb_transport_t ---- */
-static int io_tx(void *ctx, const uint8_t *data, size_t len)
+static int io_tx_raw(const uint8_t *data, size_t len)
 {
-    (void)ctx;
     if (s_cfg.port == LINK_PORT_USB) {
         vcp_dev_t *v = s_vcp;
         if (!v || v->closing) return -1;
@@ -399,6 +401,15 @@ static int io_tx(void *ctx, const uint8_t *data, size_t len)
         uart_wait_tx_done(UART_NUM_1, pdMS_TO_TICKS(100));
         return w;
     }
+}
+
+static int io_tx(void *ctx, const uint8_t *data, size_t len)
+{
+    (void)ctx;
+    if (!s_tx_mux || xSemaphoreTake(s_tx_mux, pdMS_TO_TICKS(1000)) != pdTRUE) return -1;
+    int r = io_tx_raw(data, len);
+    xSemaphoreGive(s_tx_mux);
+    return r;
 }
 
 static int io_rx_byte(void *ctx, uint8_t *out, uint32_t timeout_ms)
@@ -455,6 +466,22 @@ static void snoop_unsolicited_civ(const uint8_t *f, int flen)
     }
 }
 
+static uint32_t io_millis(void *ctx);
+
+/* Una trama que llega sin haberla pedido: espectro, aviso de la radio o petición de LINCE-BUS */
+static void stray_byte(uint8_t b)
+{
+    int flen = lb_framer_feed(&s_scope_framer, b);
+    const uint8_t *f = s_scope_framer.buf;
+    if (flen >= 11 && f[4] == 0x27 && f[5] == 0x00) {
+        link_scope_feed_civ_frame(f, flen);
+    } else if (flen >= 10 && f[2] == LB_ADDR_ESP32 && f[4] == LB_CMD_BUS && link_net_handle_bus_frame(f, flen)) {
+        /* Atendido por puente de Internet LINCE-BUS (0x50..0x56) */
+    } else if (flen >= 8) {
+        snoop_unsolicited_civ(f, flen);
+    }
+}
+
 /* Drena bytes pendientes del buffer RX sin descartar tramas 0x27 de la cascada */
 static void drain_rx_for_scope(void)
 {
@@ -469,35 +496,23 @@ static void drain_rx_for_scope(void)
             n = (r > 0) ? (size_t)r : 0;
         }
         if (n == 0) break;
-        for (size_t i = 0; i < n; i++) {
-            int flen = lb_framer_feed(&s_scope_framer, chunk[i]);
-            if (flen >= 11 && s_scope_framer.buf[4] == 0x27 && s_scope_framer.buf[5] == 0x00) {
-                link_scope_feed_civ_frame(s_scope_framer.buf, flen);
-            } else if (flen >= 10 && s_scope_framer.buf[2] == LB_ADDR_ESP32 && s_scope_framer.buf[4] == LB_CMD_BUS &&
-                       link_net_handle_bus_frame(s_scope_framer.buf, flen)) {
-                /* Atendido por puente de Internet LINCE-BUS (0x50..0x56) */
-            } else if (flen >= 8) {
-                snoop_unsolicited_civ(s_scope_framer.buf, flen);
-            }
-        }
+        for (size_t i = 0; i < n; i++) stray_byte(chunk[i]);
     }
 }
 
+/* Antes de preguntar: se atiende lo que haya llegado y se acaba la trama a medias. Quien pregunta empieza
+ * a leer de cero, y un trozo de espectro partido entre los dos se perdía. */
 static void io_rx_flush(void *ctx)
 {
     (void)ctx;
-    link_scope_status_t ss;
-    link_scope_get_status(&ss);
-    if (ss.enabled) {
-        /* Con cascada 0x27 activa, drenar alimentando el parser en vez de destruir tramas en vuelo */
-        drain_rx_for_scope();
-        return;
+    drain_rx_for_scope();
+    uint32_t t0 = io_millis(NULL);
+    uint8_t b;
+    while (s_scope_framer.state != 0 && io_millis(NULL) - t0 < 12u) {
+        if (io_rx_byte(NULL, &b, 4) != 1) break;
+        stray_byte(b);
     }
-    if (s_cfg.port == LINK_PORT_USB) {
-        if (s_usb_rx) xStreamBufferReset(s_usb_rx);
-    } else {
-        uart_flush_input(UART_NUM_1);
-    }
+    if (s_scope_framer.state != 0) lb_framer_reset(&s_scope_framer);
 }
 
 static uint32_t io_millis(void *ctx) { (void)ctx; return (uint32_t)(esp_timer_get_time() / 1000ULL); }
@@ -562,11 +577,21 @@ static void civ_scope_pump_task(void *arg)
                 if (query_freq_to(&hz, 120) == 1) {
                     civ_miss_cnt = 0;
                     s_rad.ok = true;
-                    (void)link_civ_query_meter(0x02, &s_rad.smeter);
+                    (void)link_civ_query_ptt(&s_rad.ptt);
+                    if (s_rad.ptt) {                 /* transmitiendo: lo que importa, en cada vuelta */
+                        (void)link_civ_query_meter(0x11, &s_rad.po);
+                        (void)link_civ_query_meter(0x12, &s_rad.swr);
+                        (void)link_civ_query_meter(0x13, &s_rad.alc);
+                        (void)link_civ_query_meter(0x14, &s_rad.comp_m);
+                        (void)link_civ_query_meter(0x16, &s_rad.id_m);
+                    } else {
+                        s_rad.po = s_rad.alc = s_rad.comp_m = s_rad.id_m = 0;
+                        (void)link_civ_query_meter(0x02, &s_rad.smeter);
+                    }
                     if (!synced_once) {
                         synced_once = true;
                         (void)link_civ_query_mode(&s_rad.mode, &s_rad.filt);
-                        for (uint8_t sl = 0; sl < 6; sl++) poll_slot_group(sl);
+                        for (uint8_t sl = 0; sl < POLL_SLOTS; sl++) poll_slot_group(sl);
                     }
                     notify_fast_rig();
                 } else {
@@ -586,7 +611,7 @@ static void civ_scope_pump_task(void *arg)
                 if (s_rad.ok) {
                     (void)link_civ_query_mode(&s_rad.mode, &s_rad.filt);
                     poll_slot_group(s_poll_slot);
-                    s_poll_slot = (uint8_t)((s_poll_slot + 1) % 6);
+                    s_poll_slot = (uint8_t)((s_poll_slot + 1) % POLL_SLOTS);
                 }
                 lb_ping_t pg = {0};
                 if (lb_ping(&s_lb, &pg) == LB_RES_OK) {
@@ -614,7 +639,8 @@ esp_err_t link_transport_init(void)
 
     s_bus_mux = xSemaphoreCreateMutex();
     s_usb_rx  = xStreamBufferCreate(USB_RX_BUF_SIZE, 1);
-    if (!s_bus_mux || !s_usb_rx) return ESP_ERR_NO_MEM;
+    s_tx_mux  = xSemaphoreCreateMutex();
+    if (!s_bus_mux || !s_tx_mux || !s_usb_rx) return ESP_ERR_NO_MEM;
 
     gpio_config_t gcfg = {
         .pin_bit_mask = (1ULL << LINK_SW0_GPIO) | (1ULL << LINK_SW1_GPIO) |
@@ -721,17 +747,7 @@ civ_mon_mode_t link_get_monitor(void) { return s_mon; }
 /* ---- Bloqueo centralizado de seguridad RF (NUNCA transmitir hasta Fase 6) ---- */
 bool link_civ_is_tx_blocked(const uint8_t *frame, int len)
 {
-    if (!frame || len < 7) return false;
-    uint8_t cmd = frame[4];
-    /* 1C 00 01 = PTT ON; 1C 01 02 = ATU TUNE (emite portadora RF!) */
-    if (cmd == 0x1C && len >= 8) {
-        if (frame[5] == 0x00 && frame[6] != 0x00) return true;
-        if (frame[5] == 0x01 && frame[6] >= 0x02) return true;
-    }
-    /* 28 00 01..08 = Voice Keyer TX; 17 xx = CW Keyer TX */
-    if (cmd == 0x28 && len >= 8 && frame[5] == 0x00 && frame[6] != 0x00) return true;
-    if (cmd == 0x17) return true;
-    return false;
+    return txg_is_blocked(frame, len);   /* link_txguard.h */
 }
 
 /* ---- Intercambio CI-V estándar ---- */
@@ -916,6 +932,15 @@ int link_civ_query_rit(uint8_t *out_on, int16_t *out_hz)
     return (r1 == 1) ? 1 : n;
 }
 
+/* Lee una frecuencia que no es la del VFO en uso: 25 01 (el otro VFO) o 1C 03 (la de transmitir) */
+static void query_other_freq(uint8_t cmd, uint8_t sub, uint64_t *out)
+{
+    uint8_t req[7] = { 0xFE, 0xFE, s_cfg.radio_addr, 0xE0, cmd, sub, 0xFD };
+    uint8_t rsp[24];
+    int n = link_civ_exchange(req, sizeof(req), rsp, sizeof(rsp), 140);
+    if (n >= 12 && rsp[4] == cmd && rsp[5] == sub) *out = bcd_to_freq_hz(rsp + 6);
+}
+
 static void poll_slot_group(uint8_t slot)
 {
     switch (slot) {
@@ -940,6 +965,24 @@ static void poll_slot_group(uint8_t slot)
         (void)link_civ_query_func(0x1C, 0x01, &s_rad.tuner);
         (void)link_civ_query_cmd1(0x0F, &s_rad.split);
         (void)link_civ_query_rit(&s_rad.rit_on, &s_rad.rit_hz);
+        break;
+    case 6:
+        (void)link_civ_query_level(0x07, &s_rad.pbt1);
+        (void)link_civ_query_level(0x08, &s_rad.pbt2);
+        (void)link_civ_query_func(0x1A, 0x03, &s_rad.bw);
+        (void)link_civ_query_func(0x15, 0x01, &s_rad.sql_open);
+        (void)link_civ_query_func(0x15, 0x07, &s_rad.ovf);
+        break;
+    case 7:
+        (void)link_civ_query_func(0x16, 0x44, &s_rad.comp);
+        (void)link_civ_query_func(0x16, 0x45, &s_rad.mon);
+        (void)link_civ_query_func(0x16, 0x46, &s_rad.vox);
+        (void)link_civ_query_func(0x16, 0x47, &s_rad.bkin);
+        break;
+    case 8:
+        query_other_freq(0x25, 0x01, &s_rad.other_hz);
+        (void)link_civ_query_func(0x26, 0x01, &s_rad.other_mode);
+        query_other_freq(0x1C, 0x03, &s_rad.tx_hz);
         break;
     case 4:
         (void)link_civ_query_level(0x01, &s_rad.af_lvl);
@@ -976,10 +1019,10 @@ int link_civ_poll_state_locked(link_radio_state_t *out)
 
     if (!was_ok) {
         /* Primera conexión con la IC-7300: sincronizar estado completo de una vez */
-        for (uint8_t sl = 0; sl < 6; sl++) poll_slot_group(sl);
+        for (uint8_t sl = 0; sl < POLL_SLOTS; sl++) poll_slot_group(sl);
     } else {
         poll_slot_group(s_poll_slot);
-        s_poll_slot = (uint8_t)((s_poll_slot + 1) % 6);
+        s_poll_slot = (uint8_t)((s_poll_slot + 1) % POLL_SLOTS);
     }
     if (out) *out = s_rad;
     return 1;
@@ -1208,6 +1251,26 @@ int link_civ_set_ptt_armed(bool on)
     if (io_tx(NULL, f, sizeof(f)) != (int)sizeof(f)) return -1;
     s_rad.ptt = on ? 1 : 0;
     return 1;
+}
+
+/* PTT OFF sin esperar el turno del bus: una descarga de la SD lo ocupa muchos segundos. */
+bool link_civ_ptt_off_now(void)
+{
+    const uint8_t f[8] = { 0xFE, 0xFE, s_cfg.radio_addr, 0xE0, 0x1C, 0x00, 0x00, 0xFD };
+    return io_tx(NULL, f, sizeof(f)) == (int)sizeof(f);
+}
+
+/* PTT OFF con el bus en exclusiva. Solo es cierto si la radio contesta FB. */
+bool link_civ_ptt_off_confirm(void)
+{
+    const uint8_t f[8] = { 0xFE, 0xFE, s_cfg.radio_addr, 0xE0, 0x1C, 0x00, 0x00, 0xFD };
+    uint8_t rsp[16];
+    if (!link_bus_lock(50)) return false;
+    int n = link_civ_exchange(f, sizeof(f), rsp, sizeof(rsp), 250);
+    link_bus_unlock();
+    if (n < 6 || rsp[4] != 0xFB) return false;
+    s_rad.ptt = 0;
+    return true;
 }
 
 int link_civ_send_raw(const uint8_t *frame, int len)

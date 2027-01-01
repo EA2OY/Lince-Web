@@ -18,7 +18,44 @@
 
 ---
 
+## Lo nuevo de la 0.9.2 beta
+
+- **La pantalla de la 7300 en el navegador:** abre `http://lince.local/panel`. Trae frecuencia, espectro, cascada, medidores, menús y dial. También va en el móvil.
+- **Actualizar por WiFi:** desde la pestaña `Placa y Memorias`. Si la versión nueva no arranca bien, vuelve la anterior.
+- **`http://lince.local`:** ya no hace falta saber la IP.
+- **HTTPS:** el navegador lo exige para usar el micrófono. Avisará la primera vez, porque el certificado lo hace la placa.
+- **Memorias de la radio:** leer, cambiar, guardar y cargar los 99 canales.
+- **También:** copia de ajustes, registro de la placa, lista de aparatos USB, avisos del cluster, exportar a Cabrillo y página en inglés.
+
+### Por qué conviene actualizar
+
+- Al soltar el PTT con la radio ocupada, la orden se podía perder y la radio seguía transmitiendo. Ahora se repite hasta que la radio contesta.
+- El audio y la consola del puerto 23 ya piden la clave.
+- El bloqueo de transmisión ya no se puede saltar con varias órdenes juntas.
+- Un texto del cluster o de una red WiFi ya no puede ejecutar código en la página.
+- El espectro ya no pierde barridas.
+
+### Qué cambia al actualizar
+
+- **La primera vez, por cable,** con el Flasher Web. Cambia el reparto de la memoria. **No marques `Erase device`** y conservarás la WiFi, la clave y los ajustes.
+- **Con la clave de fábrica no se puede transmitir ni actualizar.** Cámbiala por una de 8 letras o más.
+- **Los puertos de control remoto vienen apagados.** Enciéndelos en los ajustes, en `Control remoto`. No piden clave: úsalos solo en tu red.
+
+### Qué se ha probado
+
+- **En una IC-7300 real:** la web, el panel, HTTPS, `lince.local`, el espectro y el enlace con LINCE.
+- **Sin probar en la placa:** actualizar por WiFi, copia de ajustes, memorias y registro.
+- **Sin probar con la radio transmitiendo:** la suelta del PTT y transmitir por Hamlib. Haz la primera prueba con carga artificial.
+
+---
+
 ## Capturas de pantalla
+
+### La pantalla de la radio, en `/panel`
+
+| Espectro, cascada y spots | Medidores |
+| :---: | :---: |
+| ![Panel con espectro](docs/screenshots/08-panel-espectro.jpg) | ![Panel con medidores](docs/screenshots/09-panel-medidores.jpg) |
 
 ### Cabinas y temas en vivo (espectro `0x27` 3DSS + cascada)
 
@@ -56,7 +93,7 @@ Conecta una placa `ESP32-S3-N16R8` al puerto USB de la IC-7300 MK1 con [LINCE-73
 - **Periféricos USB HID para LINCE:** conecta ratón, teclado (ES/EN) y hasta 2 gamepads USB al hub para controlar las apps y juegos de LINCE.
 - **Puente de Internet `LINCE-BUS NET (0x50..0x56)`:** da acceso HTTP/HTTPS (con modo texto limpio *Reader* para mini navegador) y 2 sockets TCP/Telnet a las apps internas de la IC-7300 cuando el ESP32 tiene salida a Internet. Ver [especificación del protocolo](docs/specs/09-guia-lince-bus-ntp-e-internet-para-lince.md).
 - **Ethernet USB real (multi-chip):** conecta un cable RJ45 mediante un hub USB con Ethernet. Prioridad automática sobre WiFi con DHCP.
-- **Protocolos de control remoto estándar de la industria:** compatibles con software comercial y open source: **Hamlib `rigctld` (`TCP :4532`)** para WSJT-X, JTDX, FLDIGI, JS8Call, Log4OM, GridTracker y SDR++; **CI-V Raw TCP (`:4533`)** para N1MM+, OmniRig y HRD; y **Icom LAN UDP (`:50001/:50002`)** para wfview, RS-BA1 y SDR-Control. Todos respetan el bloqueo de seguridad RF.
+- **Control remoto desde otros programas.** Viene apagado; se enciende en `Control remoto`: **Hamlib `rigctld` (`TCP :4532`)** para WSJT-X, JTDX, FLDIGI, JS8Call, Log4OM, GridTracker y SDR++; **CI-V Raw TCP (`:4533`)** para N1MM+, OmniRig y HRD. El bloqueo de transmisión vale para todos. **Icom LAN UDP (`:50001/:50002`) está sin acabar:** wfview, RS-BA1 y SDR-Control todavía no funcionan con él.
 
 ---
 
@@ -78,7 +115,10 @@ Conecta una placa `ESP32-S3-N16R8` al puerto USB de la IC-7300 MK1 con [LINCE-73
 1. Abre el **[Flasher Web de LINCE-Web](https://ea2oy.github.io/Lince-Web/)** en Google Chrome o Microsoft Edge.
 2. Conecta el puerto **UART / COM** de la `ESP32-S3-N16R8` al PC.
 3. Pulsa **Grabar LINCE-Web en ESP32-S3** y selecciona el puerto serie.
-4. Espera a que termine la grabación y el reinicio automático.
+4. Si pregunta `Erase device`, márcalo solo en una placa nueva. Si ya tenías LINCE-Web, déjalo sin marcar: borra la WiFi y los ajustes.
+5. Espera a que termine la grabación y el reinicio automático.
+
+Desde la 0.9.2, las siguientes versiones se ponen por WiFi. Baja `lince_link.bin` de [Releases](https://github.com/EA2OY/Lince-Web/releases) y cárgalo en `Placa y Memorias`.
 
 > El firmware publicado viene limpio: no contiene contraseñas WiFi ni indicativos personales (usa `N0CALL` por defecto).
 
@@ -97,10 +137,10 @@ Conecta una placa `ESP32-S3-N16R8` al puerto USB de la IC-7300 MK1 con [LINCE-73
 
 ### Paso 2: Primer acceso en el navegador
 1. Conecta el puerto **USB-OTG** del ESP32-S3 al hub USB alimentado, y el cable USB de la IC-7300 al mismo hub.
-2. Abre `http://<IP_DEL_ESP32>/` en tu navegador.
+2. Abre `http://lince.local` en tu navegador. Si no responde, usa `http://<IP_DEL_ESP32>/`.
 3. Inicia sesión con la contraseña por defecto: **`lince7300`**.
 4. Ve a la pestaña **Toolkit, Doctor, CLI & Ajustes**:
-   - Cambia la contraseña web en **Seguridad de Sesión Web**.
+   - Cambia la contraseña web en **Seguridad de Sesión Web**. Con la de fábrica no se puede transmitir.
    - Introduce tu **indicativo** (sustituye `N0CALL`) y tu **locator Maidenhead** (o usa `Detectar GPS` / `Pinchar QTH` en el mapa).
    - En **Operación / Radio**, pulsa **Cascada 0x27** y **Escuchar RX** para recibir espectro y audio en directo.
 
@@ -119,6 +159,14 @@ Conecta una placa `ESP32-S3-N16R8` al puerto USB de la IC-7300 MK1 con [LINCE-73
 
 **LINCE-Web** runs on an `ESP32-S3-N16R8 DevKitC-1` board connected to an **Icom IC-7300 MK1** with [LINCE-7300](https://github.com/EA2OY/LINCE-7300). It adds full remote operation and Internet access to the transceiver without a dedicated PC.
 
+### New in 0.9.2 beta
+- **Your 7300 screen in the browser:** open `http://lince.local/panel`. It also works on your phone.
+- **Update over WiFi,** HTTPS for the microphone, radio memories, settings backup, board log, and an English page.
+- **Safety fixes.** The PTT release could get lost while the radio was busy, and the radio kept transmitting. Now it repeats until the radio answers. Port 23 and the audio now ask for the password.
+- **Update by cable this time.** Use the web flasher and **do not select `Erase device`**: your WiFi and settings stay.
+- **Change the factory password.** You cannot transmit or update until you do.
+- **Not tested yet:** WiFi update, settings backup, radio memories and log on the board; PTT release and Hamlib transmit on a real radio. Use a dummy load first.
+
 ### Features Added to the IC-7300 MK1
 - **WebSDR Console:** Full CAT/CI-V control (`VFO A/B`, `SPLIT`, `RIT`, `TWIN PBT`, `LOCK`, `POWER`, `F-INP`, 16 NVS memories with `SCAN`, per-mode profiles, keyboard shortcuts) and 8 layout skins including **ShackCore Desk** with **Dual Vintage Analog VU meters**.
 - **Real-Time `0x27` Panadapter:** 60 fps Catmull-Rom spectrum, **2D / 3D (`3DSS`)** perspective view, **Auto-Tune Peak** (`±10 kHz`), clickable DX flags, and native UDP bridge for **OmniShack**.
@@ -129,7 +177,7 @@ Conecta una placa `ESP32-S3-N16R8` al puerto USB de la IC-7300 MK1 con [LINCE-73
 - **SD Logbook & NTP Sync:** Atomic ADIF writes to `LINCELOG.ADI` on the IC-7300 SD card (9 activation programs) and SNTP clock sync to the `:00` second (`±50 ms`).
 - **USB HID & Internet Bridge:** USB mouse, keyboard (ES/EN), and 2 gamepads for LINCE apps; `LINCE-BUS NET (0x50..0x56)` HTTPS/Reader/TCP Internet bridge for IC-7300 apps.
 - **Universal USB-Ethernet:** Native support for `ASIX AX88179/AX88178A`, `AX88772/B`, `Realtek RTL8152/8153`, `CDC-ECM`, `CDC-NCM`, and `RNDIS` with automatic DHCP.
-- **Industry-Standard Remote Control Protocols:** Built-in **Hamlib `rigctld` (`TCP :4532`)** for WSJT-X, JTDX, FLDIGI, JS8Call, Log4OM, GridTracker, and SDR++; **CI-V Raw TCP (`:4533`)** for N1MM+, OmniRig, and HRD; and **Icom LAN UDP (`:50001/:50002`)** for wfview, RS-BA1, and SDR-Control. All protocols enforce the RF TX safety interlock.
+- **Remote control from other programs (off by default):** **Hamlib `rigctld` (`TCP :4532`)** for WSJT-X, JTDX, FLDIGI, JS8Call, Log4OM, GridTracker, and SDR++; **CI-V Raw TCP (`:4533`)** for N1MM+, OmniRig, and HRD. Turn them on in Settings, `Remote control`. These ports do not ask for a password: use them only on your own network. **Icom LAN UDP (`:50001/:50002`) is not finished:** wfview, RS-BA1, and SDR-Control do not work with it yet.
 
 ### Hardware Requirements
 - **Board:** `ESP32-S3-N16R8 DevKitC-1` (16 MB Flash, 8 MB Octal PSRAM, dual USB-C).
@@ -138,10 +186,16 @@ Conecta una placa `ESP32-S3-N16R8` al puerto USB de la IC-7300 MK1 con [LINCE-73
 
 ### Quick Install and WiFi Setup
 1. Open the **[LINCE-Web Flasher](https://ea2oy.github.io/Lince-Web/)** in Chrome or Edge and connect the `UART / COM` port.
-2. Click **Grabar LINCE-Web en ESP32-S3** and select the serial port.
+2. Click **Grabar LINCE-Web en ESP32-S3** and select the serial port. Select `Erase device` only on a new board: it deletes your settings.
 3. Open a serial terminal at `115200 bps` and run: `wifi connect YOUR_SSID YOUR_PASSWORD` (or plug an RJ45 cable into the USB-Ethernet hub).
 4. Connect the `USB-OTG` port to the powered USB hub together with the IC-7300 USB cable.
-5. Open `http://<ESP32_IP>/` in your browser. Default password: `lince7300`. Change the password and replace `N0CALL` with your callsign in **Settings**.
+5. Open `http://lince.local` (or `http://<ESP32_IP>/`) in your browser. Default password: `lince7300`. Change the password and replace `N0CALL` with your callsign in **Settings**.
+
+---
+
+## Compilar / Build
+
+Con ESP-IDF v6.1.1: `idf.py set-target esp32s3`, `idf.py build` y `idf.py -p COMx flash`. No uses `erase-flash`: borra los ajustes.
 
 ---
 

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * LINCE-Link (ESP32-S3) — Hamlib rigctld (:4532) + CI-V Raw TCP (:4533) + Icom LAN UDP (:50001-50003).
+ * Apagados de fábrica: se encienden en Ajustes, en la app LINCE WEB de la radio o con `remote` en la consola.
  * Todos los protocolos respetan estrictamente el Interlock de seguridad RF (TX bloqueado salvo armado).
  */
 #include "link_remote.h"
@@ -22,7 +23,7 @@
 static const char *TAG = "LINK_REM";
 #define NVS_REM_NS "lincermt"
 
-static link_remote_status_t s_st = { .enabled = true, .enabled_mask = LINK_REM_MASK_ALL };
+static link_remote_status_t s_st = { .enabled = false, .enabled_mask = 0 };   /* de fábrica, cerrados: estos protocolos no tienen clave */
 
 /* ---- 1. HAMLIB rigctld (TCP :4532) ---- */
 static const char *civ_to_hamlib_mode(uint8_t m, uint8_t data)
@@ -107,7 +108,7 @@ static void handle_rigctld_line(int cs, const char *line)
         if (want && !link_audio_is_tx_armed()) {
             snprintf(out, sizeof(out), "RPRT -11\n"); /* TX bloqueado por seguridad RF */
         } else {
-            esp_err_t er = link_audio_set_ptt(want != 0);
+            esp_err_t er = link_audio_set_ptt_remote(want != 0);
             snprintf(out, sizeof(out), "RPRT %d\n", er == ESP_OK ? 0 : -1);
         }
     } else if (strncmp(line, "l ", 2) == 0 || strncmp(line, "\\get_level ", 11) == 0) {
@@ -124,8 +125,15 @@ static void handle_rigctld_line(int cs, const char *line)
         } else if (strcasecmp(p, "SQL") == 0) {
             snprintf(out, sizeof(out), "%.3f\n", rs.sql_lvl / 255.0);
         } else {
-            snprintf(out, sizeof(out), "0\n");
+            snprintf(out, sizeof(out), "RPRT -11\n");
         }
+    } else if (strncmp(line, "S ", 2) == 0 || strncmp(line, "\\set_split_vfo ", 15) == 0) {
+        int sp = atoi(strchr(line, ' ') + 1);
+        bool ok = false;
+        if (link_bus_lock(300)) { ok = (link_civ_set_cmd1(0x0F, sp ? 1 : 0) > 0); link_bus_unlock(); }
+        snprintf(out, sizeof(out), "RPRT %d\n", ok ? 0 : -1);
+    } else if (strcmp(line, "_") == 0 || strcmp(line, "\\get_info") == 0) {
+        snprintf(out, sizeof(out), "IC-7300\n");
     } else if (strcmp(line, "\\chk_vfo") == 0) {
         snprintf(out, sizeof(out), "0\n");
     } else if (strcmp(line, "\\get_powerstat") == 0) {
@@ -136,7 +144,7 @@ static void handle_rigctld_line(int cs, const char *line)
                  "1800000.000000 54000000.000000 0x1ff 1000 100000 0x1 0x1\n0 0 0 0 0 0 0\n"
                  "0x1ff 1\n0 0\n0x1ff 2400\n0 0\n9999\n9999\n0\n0\n0\n0\n0\n0\n0\n0\n");
     } else {
-        snprintf(out, sizeof(out), "RPRT 0\n");
+        snprintf(out, sizeof(out), "RPRT -11\n");      /* no lo sabemos hacer: decir que sí engañaba al programa */
     }
     send(cs, out, strlen(out), 0);
 }
@@ -178,6 +186,7 @@ static void remote_tcp_task(void *arg)
         if (c_rig >= 0) { FD_SET(c_rig, &rfds); if (c_rig > maxfd) maxfd = c_rig; }
         if (c_civ >= 0) { FD_SET(c_civ, &rfds); if (c_civ > maxfd) maxfd = c_civ; }
 
+        if (c_rig < 0 && link_audio_ptt_is_remote()) (void)link_audio_set_ptt_remote(false);      /* se fue sin soltar */
         struct timeval tv = { .tv_sec = 0, .tv_usec = 100000 };
         if (select(maxfd + 1, &rfds, NULL, NULL, &tv) <= 0) continue;
 
@@ -188,7 +197,13 @@ static void remote_tcp_task(void *arg)
                     close(n);
                 } else {
                     if (c_rig >= 0) close(c_rig);
+                    if (link_audio_ptt_is_remote()) (void)link_audio_set_ptt_remote(false);      /* entra otro: se suelta */
                     c_rig = n; rig_pos = 0; s_st.rigctld_client = true;
+                    int on = 1, idle = 3, intvl = 1, cnt = 3;      /* si se corta la red, se nota en unos 6 s */
+                    setsockopt(n, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+                    setsockopt(n, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+                    setsockopt(n, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
+                    setsockopt(n, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
                 }
             }
         }
@@ -328,7 +343,7 @@ esp_err_t link_remote_init(void)
 {
     nvs_handle_t h;
     if (nvs_open(NVS_REM_NS, NVS_READONLY, &h) == ESP_OK) {
-        uint8_t m = LINK_REM_MASK_ALL;
+        uint8_t m = 0;
         if (nvs_get_u8(h, "mask", &m) == ESP_OK) s_st.enabled_mask = (m & LINK_REM_MASK_ALL);
         nvs_close(h);
     }

@@ -14,6 +14,7 @@ extern "C" {
 
 esp_err_t link_web_init(void);
 esp_err_t link_web_set_password(const char *new_pass);
+bool      link_web_check_password(const char *pass);
 bool      link_web_is_running(void);
 
 #ifdef __cplusplus

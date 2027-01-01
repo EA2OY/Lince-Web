@@ -28,6 +28,7 @@ typedef struct {
     uint32_t rx_frames;        /* Tramas CI-V 27 00 recibidas */
     uint32_t div1_cnt;         /* Cabeceras div=1 recibidas */
     uint32_t sweeps_total;
+    uint32_t bad_sweeps;      /* tiradas por incompletas */
     uint32_t fps_x10;
     bool     omni_enabled;
     char     omni_ip[20];

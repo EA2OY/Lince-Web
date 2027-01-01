@@ -37,6 +37,7 @@ typedef struct {
     int16_t  tx_peak;
     bool     tx_armed;
     bool     ptt_active;
+    bool     ptt_releasing;     /* se ha pedido soltar el PTT y la radio aún no lo confirma */
     bool     watchdog_tripped;
     uint16_t tot_sec;
 } link_audio_status_t;
@@ -54,6 +55,8 @@ void      link_audio_push_tx_pcm(const int16_t *samples, size_t count);
 void      link_audio_set_tx_armed(bool armed, uint16_t tot_sec);
 bool      link_audio_is_tx_armed(void);
 esp_err_t link_audio_set_ptt(bool on);
+esp_err_t link_audio_set_ptt_remote(bool on);   /* pedido por Hamlib */
+bool      link_audio_ptt_is_remote(void);
 bool      link_audio_is_ptt_active(void);
 
 void      link_audio_get_status(link_audio_status_t *out);

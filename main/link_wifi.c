@@ -4,6 +4,7 @@
  */
 #include "link_wifi.h"
 #include "link_cli.h"
+#include "link_web.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -241,6 +242,66 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
 }
 
 /* ---- Servidor TCP CLI (puerto 23) ---- */
+static void cli_say(int cs, const char *t) { send(cs, t, strlen(t), 0); }
+
+/* Una línea, sin las negociaciones que mandan los clientes telnet (IAC, 0xFF). false = se ha cerrado o ha caducado. */
+typedef struct { uint8_t rx[64]; int n, i, iac; } cli_in_t;
+static bool cli_read_line(int cs, cli_in_t *in, char *line, int cap)
+{
+    int pos = 0;
+    for (;;) {
+        if (in->i >= in->n) {
+            in->n = recv(cs, in->rx, sizeof(in->rx), 0);
+            in->i = 0;
+            if (in->n <= 0) { in->n = 0; return false; }
+        }
+        uint8_t c = in->rx[in->i++];
+        if (in->iac == 1) { in->iac = (c >= 0xFB && c <= 0xFE) ? 2 : (c == 0xFA ? 3 : 0); continue; }
+        if (in->iac == 2) { in->iac = 0; continue; }
+        if (in->iac == 3) { if (c == 0xFF) in->iac = 1; continue; }
+        if (c == 0xFF) { in->iac = 1; continue; }
+        if (c == '\r' || c == '\n') {
+            if (pos == 0) continue;
+            line[pos] = '\0';
+            return true;
+        }
+        if (c >= 0x20 && c <= 0x7E && pos < cap - 1) line[pos++] = (char)c;
+    }
+}
+
+/* Pide la clave de LINCE Web antes de nada. Por el cable (UART) no se pide: quien tiene la placa en la mano puede cambiarla. */
+static void tcp_cli_serve(int cs)
+{
+    static cli_in_t in;
+    static char line[256];
+    memset(&in, 0, sizeof(in));
+    struct timeval tv = { .tv_sec = 30 };
+    setsockopt(cs, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    cli_say(cs, "\r\n=== LINCE-Link ESP32-S3 CLI TCP (:23) ===\r\nClave de LINCE Web: ");
+    bool ok = false;
+    for (int k = 0; k < 3 && !ok; k++) {
+        if (!cli_read_line(cs, &in, line, sizeof(line))) return;
+        ok = link_web_check_password(line);
+        memset(line, 0, sizeof(line));
+        if (!ok) { vTaskDelay(pdMS_TO_TICKS(1500)); cli_say(cs, k < 2 ? "Clave incorrecta. Otra vez: " : "Clave incorrecta.\r\n"); }
+    }
+    if (!ok) { ESP_LOGW(TAG, "CLI TCP: tres claves malas, cerrado"); return; }
+    tv.tv_sec = 900;                                     /* quince minutos sin escribir: fuera, que solo cabe uno */
+    setsockopt(cs, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    s_client_sock = cs;
+    cli_say(cs, "\r\nlince> ");
+    while (cli_read_line(cs, &in, line, sizeof(line))) {
+        if (strcmp(line, "quit") == 0 || strcmp(line, "exit") == 0) break;
+        char *out = calloc(1, 4096);
+        if (out) {
+            link_cli_exec_capture(line, out, 4096);
+            if (out[0]) send(cs, out, strlen(out), 0);
+            free(out);
+        }
+        cli_say(cs, "lince> ");
+    }
+}
+
 static void tcp_cli_task(void *arg)
 {
     (void)arg;
@@ -261,34 +322,7 @@ static void tcp_cli_task(void *arg)
             struct sockaddr_in cli_addr; socklen_t cli_len = sizeof(cli_addr);
             int cs = accept(listen_sock, (struct sockaddr *)&cli_addr, &cli_len);
             if (cs < 0) { vTaskDelay(pdMS_TO_TICKS(200)); continue; }
-            s_client_sock = cs;
-            const char *banner = "\r\n=== LINCE-Link ESP32-S3 CLI TCP (:23) ===\r\nlince> ";
-            send(cs, banner, strlen(banner), 0);
-            char line[256]; int pos = 0; char rx[64];
-            for (;;) {
-                int r = recv(cs, rx, sizeof(rx), 0);
-                if (r <= 0) break;
-                for (int i = 0; i < r; i++) {
-                    char c = rx[i];
-                    if (c == '\r' || c == '\n') {
-                        if (pos > 0) {
-                            line[pos] = '\0';
-                            if (strcmp(line, "quit") == 0 || strcmp(line, "exit") == 0) { r = 0; break; }
-                            char *out = calloc(1, 4096);
-                            if (out) {
-                                link_cli_exec_capture(line, out, 4096);
-                                if (out[0]) send(cs, out, strlen(out), 0);
-                                free(out);
-                            }
-                            pos = 0;
-                        }
-                        send(cs, "lince> ", 7, 0);
-                    } else if (c >= 0x20 && c <= 0x7E && pos < (int)sizeof(line) - 1) {
-                        line[pos++] = c;
-                    }
-                }
-                if (r <= 0) break;
-            }
+            tcp_cli_serve(cs);
             s_client_sock = -1;
             close(cs);
         }

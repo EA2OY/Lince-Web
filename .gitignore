@@ -10,3 +10,4 @@ managed_components/
 *.ICF
 .DS_Store
 Thumbs.db
+dependencies.lock

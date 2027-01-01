@@ -9,6 +9,7 @@
 #include "link_scope.h"
 #include "link_cluster.h"
 #include "link_web.h"
+#include "link_remote.h"
 #include "lincebus_client.h"
 
 #include <stdio.h>
@@ -691,6 +692,17 @@ static void cmd_web(int argc, char **argv)
     outf("LINCE Web: %s  URL: http://%s/\n", link_web_is_running() ? "ACTIVO (:80)" : "OFF", ws.ip[0] ? ws.ip : "-");
 }
 
+static void cmd_remote(int argc, char **argv)
+{
+    if (argc >= 3 && strcmp(argv[1], "set") == 0) {
+        link_remote_set_mask((uint8_t)strtoul(argv[2], NULL, 0));
+        outf("Guardado en NVS.\n");
+    }
+    uint8_t m = link_remote_get_mask();
+    outf("rigctld :4532 %s | CI-V TCP :4533 %s | Icom LAN %s   (remote set <0..7>: 1+2+4, sin clave)\n",
+         (m & 1) ? "ON" : "OFF", (m & 2) ? "ON" : "OFF", (m & 4) ? "ON" : "OFF");
+}
+
 static void cmd_scope(int argc, char **argv)
 {
     if (argc >= 2 && (strcmp(argv[1], "on") == 0 || strcmp(argv[1], "off") == 0)) {
@@ -743,6 +755,7 @@ static void cmd_help(void)
         "  lb sd ls [dir] | sd stat <ruta> | sd read <ruta> [maxB]\n"
         "  lb leido [num|last]\n"
         "  civ monitor <off|raw|decode> | query <freq|mode|smeter|swr|ptt> | send <hex...>\n"
+        "  web [pass <nueva>] | remote [set <0..7>]\n"
         "  gpio status\n"
         "  log level <0..4>\n\n"
     );
@@ -768,6 +781,7 @@ static void dispatch_line_locked(char *line)
     else if (strcmp(argv[0], "usb") == 0)   cmd_usb(argc, argv);
     else if (strcmp(argv[0], "hid") == 0)   cmd_hid(argc, argv);
     else if (strcmp(argv[0], "web") == 0)   cmd_web(argc, argv);
+    else if (strcmp(argv[0], "remote") == 0) cmd_remote(argc, argv);
     else if (strcmp(argv[0], "scope") == 0) cmd_scope(argc, argv);
     else if (strcmp(argv[0], "radio") == 0) cmd_radio(argc, argv);
     else if (strcmp(argv[0], "lb") == 0)    cmd_lb(argc, argv);

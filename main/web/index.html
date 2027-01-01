@@ -1055,7 +1055,7 @@ canvas.scope-cv, canvas.af-wf-cv{touch-action:pan-y}
  <div class="panel-hdr">
  <span class="panel-title">Mapa Mundial Offline · Terminador Solar &amp; Líneas Geodésicas</span>
  <div style="display:flex;gap:4px;align-items:center">
- <button class="sm" onclick="detectBrowserLocator()" title="Detectar tu locator Maidenhead vía GPS navegador o IP">📍 GPS</button>
+ <button class="sm" onclick="detectBrowserLocator()" title="Busca tu locator por GPS. Si no puede, pregunta a ipapi.co, que ve tu IP">📍 GPS</button>
  <button class="sm" id="btnPickMapQth" onclick="toggleMapPickQth()" title="Pincha cualquier punto del mapa para fijar tu QTH/Locator">📌 Pinchar QTH</button>
  <span class="mono" style="font-size:11px;color:var(--acc)" id="lblMapQth">QTH: IN80DJ</span>
  </div>
@@ -1511,6 +1511,14 @@ canvas.scope-cv, canvas.af-wf-cv{touch-action:pan-y}
  </label>
  <button class="sm primary" onclick="saveRadioConfig()">Guardar CI-V</button>
  </div>
+ <div class="cfg-row">
+ <span class="cfg-lbl">Control remoto:</span>
+ <label style="font-size:11px"><input type="checkbox" id="cfgRem0"> Hamlib (4532)</label>
+ <label style="font-size:11px"><input type="checkbox" id="cfgRem1"> CI-V (4533)</label>
+ <label style="font-size:11px"><input type="checkbox" id="cfgRem2"> Icom LAN (sin acabar)</label>
+ <button class="sm" onclick="saveRemoteMask()">Guardar</button>
+ <span style="font-size:11px;color:var(--warn)">No piden clave: actívalos solo en tu red.</span>
+ </div>
  </div>
 
  <div class="cfg-group">
@@ -1633,7 +1641,7 @@ canvas.scope-cv, canvas.af-wf-cv{touch-action:pan-y}
  </div>
  <div class="cfg-row">
  <span class="cfg-lbl">Nueva Clave Web:</span>
- <input id="cfgNewPass" type="password" placeholder="Mínimo 4 caracteres (NVS)" style="width:180px">
+ <input id="cfgNewPass" type="password" placeholder="De 8 a 35 letras" style="width:180px">
  <button class="sm warn-b" onclick="changeWebPassword()">Cambiar Contraseña</button>
  </div>
  </div>
@@ -1895,6 +1903,11 @@ const WORLD_POLYS = [
 ];
 
 /* ==================== ESTADO GLOBAL DEL CLIENTE ==================== */
+/* Todo texto que no sea nuestro (spots, ADIF, SD, WiFi, señales decodificadas) pasa por aquí antes de ir a innerHTML */
+const esc = v => String(v ?? '').replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0) + ';');
+/* Lo mismo, para meterlo como texto dentro de un onclick="f(${jsq(x)})" */
+const jsq = v => esc(JSON.stringify(String(v ?? '')));
+
 let authToken   = localStorage.getItem('lince_tk') || sessionStorage.getItem('lince_tk') || '';
 let authChecked = false;
 let isAuthed    = false;
@@ -2066,6 +2079,7 @@ async function doLoginRequest(pass, remember) {
     body: JSON.stringify({ pass })
   });
   const j = await r.json();
+  if (j.err === 'wait') toast(`Demasiados intentos. Espera ${Number(j.wait_s) || 5} s`);
   if (j.ok && j.token) {
     saveAuthToken(j.token, remember);
     updateAuthButton(true);
@@ -2263,6 +2277,12 @@ async function testLocalMicVu() {
   }
 }
 
+/* Como apiGet, pero sin sacar la ventana de la clave: para lo que se pide solo */
+async function apiRead(url) {
+  const r = await fetch(url, { headers: authToken ? {'X-Lince-Token': authToken} : {} });
+  return r.ok ? r.json() : {};
+}
+
 async function apiGet(url) {
   const r = await fetch(url, { headers: authToken ? {'X-Lince-Token': authToken} : {} });
   if (r.status === 401) {
@@ -2291,7 +2311,8 @@ async function apiPost(url, body, silent) {
     }
     const j = await r.json();
     if (!j.ok && !silent) {
-      if (j.err === 'tx_blocked') toast('🛡️ Bloqueado por seguridad RF (Solo RX)');
+      if (j.err === 'default_password') { toast('Cambia antes la clave de fábrica'); window.xClave && xClave(); }
+      else if (j.err === 'tx_blocked') toast('🛡️ Bloqueado por seguridad RF (Solo RX)');
       else if (!st.radio?.ok && (url.includes('/civ/') || url.includes('/apps/'))) toast('Radio IC-7300 sin respuesta CI-V');
       else toast('No se pudo aplicar (' + url.replace('/api/','') + ')');
     }
@@ -3388,6 +3409,7 @@ function connectWebSocket() {
     ws = new WebSocket(`${proto}://${location.host}/ws`);
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
+      ws.send('ping');      /* sin esto la placa no apunta la conexión hasta el primer ping */
       clearInterval(wsPingTimer);
       wsPingTimer = setInterval(() => { if (ws && ws.readyState === 1) ws.send('ping'); }, 10000);
     };
@@ -3403,7 +3425,7 @@ function connectWebSocket() {
         return;
       }
       /* 20 B = 'RIG' (Telemetría ultrarrápida VFO / Modo / S-Meter / SWR a 15-30 Hz) */
-      if (ev.data.byteLength === 20 && dv.getUint8(0) === 82 && dv.getUint8(1) === 73 && dv.getUint8(2) === 71) {
+      if (ev.data.byteLength >= 20 && ev.data.byteLength < 64 && dv.getUint8(0) === 82 && dv.getUint8(1) === 73 && dv.getUint8(2) === 71) {
         const ok = dv.getUint8(7) !== 0;
         if (!ok) return;
         if (demoMode) toggleDemo(false);
@@ -3748,15 +3770,15 @@ function renderClusterTable() {
     const azTxt = s.km !== undefined ? `${String(s.az).padStart(3,'0')}° · ${s.km}km` : '--';
     const isSel = selectedSpot && selectedSpot.dx === s.dx && selectedSpot.f === s.f;
     return `<tr class="click-row ${isSel ? 'sel' : ''}" data-sidx="${idx}">
-      <td><span class="tag acc">${s.src}</span></td>
+      <td><span class="tag acc">${esc(s.src)}</span></td>
       <td>${wbBadge}</td>
-      <td class="mono" style="font-weight:800">${s.dx}</td>
+      <td class="mono" style="font-weight:800">${esc(s.dx)}</td>
       <td class="mono" style="color:var(--vfo)">${(s.f / 1000).toFixed(1)}</td>
-      <td class="mono">${s.m}</td>
-      <td class="mono">${s.b}</td>
+      <td class="mono">${esc(s.m)}</td>
+      <td class="mono">${esc(s.b)}</td>
       <td class="mono" style="color:var(--tx-dim)">${azTxt}</td>
-      <td style="max-width:210px;overflow:hidden;text-overflow:ellipsis">${s.c || ''}</td>
-      <td class="mono">${s.u || ''}</td>
+      <td style="max-width:210px;overflow:hidden;text-overflow:ellipsis">${esc(s.c)}</td>
+      <td class="mono">${esc(s.u)}</td>
     </tr>`;
   }).join('');
 
@@ -3803,13 +3825,13 @@ function renderWidgetSpots() {
     const dot = s.wb === 0 ? '🟢' : (s.wb === 1 ? '🟡' : '⚪');
     const isSel = selectedSpot && selectedSpot.dx === s.dx && selectedSpot.f === s.f;
     return `<tr class="click-row ${isSel ? 'sel' : ''}" data-widx="${idx}">
-      <td><span class="tag acc" style="font-size:9.5px;padding:1px 4px">${s.src}</span></td>
+      <td><span class="tag acc" style="font-size:9.5px;padding:1px 4px">${esc(s.src)}</span></td>
       <td>${dot}</td>
-      <td class="mono" style="font-weight:800">${s.dx}</td>
+      <td class="mono" style="font-weight:800">${esc(s.dx)}</td>
       <td class="mono" style="color:var(--vfo)">${(s.f / 1000).toFixed(1)}</td>
-      <td class="mono">${s.m}</td>
-      <td style="max-width:135px;overflow:hidden;text-overflow:ellipsis">${s.c || ''}</td>
-      <td class="mono">${s.u || ''}</td>
+      <td class="mono">${esc(s.m)}</td>
+      <td style="max-width:135px;overflow:hidden;text-overflow:ellipsis">${esc(s.c)}</td>
+      <td class="mono">${esc(s.u)}</td>
     </tr>`;
   }).join('');
   wb.querySelectorAll('tr.click-row').forEach(tr => {
@@ -3995,10 +4017,10 @@ function updateLogCallStatus() {
     }
   }
   const badge = dupeToday
-    ? `<span style="color:var(--err);font-weight:800">🔴 REPETIDO HOY (${band} ${mode})</span>`
+    ? `<span style="color:var(--err);font-weight:800">🔴 REPETIDO HOY (${esc(band)} ${esc(mode)})</span>`
     : (lastDate
-        ? `<span style="color:var(--warn);font-weight:800">🟡 Hablado el ${lastDate.slice(0,4)}-${lastDate.slice(4,6)}-${lastDate.slice(6,8)}</span>`
-        : `<span style="color:var(--ok);font-weight:800">🟢 NUEVO DX (${band} ${mode})</span>`);
+        ? `<span style="color:var(--warn);font-weight:800">🟡 Hablado el ${esc(lastDate.slice(0,4))}-${esc(lastDate.slice(4,6))}-${esc(lastDate.slice(6,8))}</span>`
+        : `<span style="color:var(--ok);font-weight:800">🟢 NUEVO DX (${esc(band)} ${esc(mode)})</span>`);
 
   const qth = maidenheadToLatLon($('actMyGrid')?.value || qthGrid);
   const dxGrid = ($('lgGrid')?.value || '').trim().toUpperCase();
@@ -4182,12 +4204,12 @@ function renderLogRecent() {
     return;
   }
   tb.innerHTML = recentLoggedQsos.slice(0, 8).map(q => `<tr>
-    <td class="mono">${q.time.slice(0,4)}Z</td>
-    <td class="mono" style="font-weight:800;color:var(--acc)">${q.call}</td>
+    <td class="mono">${esc(q.time.slice(0,4))}Z</td>
+    <td class="mono" style="font-weight:800;color:var(--acc)">${esc(q.call)}</td>
     <td class="mono">${Number(q.freqMhz).toFixed(3)}</td>
-    <td class="mono">${q.sub || q.mode}</td>
-    <td class="mono">${q.rstS}/${q.rstR}</td>
-    <td class="mono">${q.ref || '-'}</td>
+    <td class="mono">${esc(q.sub || q.mode)}</td>
+    <td class="mono">${esc(q.rstS)}/${esc(q.rstR)}</td>
+    <td class="mono">${esc(q.ref || '-')}</td>
     <td class="mono" style="color:${q.savedSd ? 'var(--ok)' : 'var(--warn)'}">${q.savedSd ? 'SD ✓' : 'RAM'}</td>
   </tr>`).join('');
 }
@@ -4404,12 +4426,12 @@ function renderAppsCatalog() {
 
   let html = '';
   for (const [cat, items] of Object.entries(groups)) {
-    html += `<div class="app-cat-title">${cat} (${items.length})</div><div class="apps-grid">`;
+    html += `<div class="app-cat-title">${esc(cat)} (${items.length})</div><div class="apps-grid">`;
     for (const a of items) {
       const isCur = a.id === activeId;
-      html += `<button class="app-card ${isCur ? 'active' : ''}" onclick="launchLinceApp(${a.id},'${a.name.replace(/'/g,'')}')">
-        <span style="font-weight:700;overflow:hidden;text-overflow:ellipsis">${a.name}</span>
-        <span class="app-id">#${a.id}</span>
+      html += `<button class="app-card ${isCur ? 'active' : ''}" onclick="launchLinceApp(${Number(a.id)},${jsq(a.name)})">
+        <span style="font-weight:700;overflow:hidden;text-overflow:ellipsis">${esc(a.name)}</span>
+        <span class="app-id">#${Number(a.id)}</span>
       </button>`;
     }
     html += '</div>';
@@ -4446,7 +4468,7 @@ async function exitCurrentApp() {
 async function pollLeidoNow() {
   if (demoMode && !st.radio?.ok) return;
   try {
-    const j = await fetch('/api/leido?from=' + leidoNext).then(r => r.json());
+    const j = await apiRead('/api/leido?from=' + leidoNext);
     if (j.next !== undefined) leidoNext = j.next;
     if (Array.isArray(j.lines) && j.lines.length > 0) {
       const box = $('termLeido');
@@ -4569,7 +4591,7 @@ function renderBreadcrumbs(dir) {
   let acc = '';
   for (const p of parts) {
     acc = acc ? (acc + '/' + p) : p;
-    html += ` <span>›</span> <span class="cr" onclick="browseSd('${acc.replace(/'/g,'')}')">${p}</span>`;
+    html += ` <span>›</span> <span class="cr" onclick="browseSd(${jsq(acc)})">${esc(p)}</span>`;
   }
   $('sdBreadcrumbs').innerHTML = html;
 }
@@ -4589,16 +4611,15 @@ async function browseSd(dir) {
     }
     $('tbSdFiles').innerHTML = entries.map(e => {
       const full = dir ? (dir + '/' + e.name) : e.name;
-      const safeFull = full.replace(/'/g, '');
       const isAdi = /\.adi$/i.test(e.name);
       const act = e.dir
-        ? `<button class="sm" onclick="browseSd('${safeFull}')">📂 Abrir</button>`
+        ? `<button class="sm" onclick="browseSd(${jsq(full)})">📂 Abrir</button>`
         : `<div style="display:flex;gap:4px">
             <a href="/api/sd/download?path=${encodeURIComponent(full)}&token=${encodeURIComponent(authToken)}" target="_blank" style="text-decoration:none"><button class="sm">⬇️ Descargar</button></a>
-            ${isAdi ? `<button class="sm ok-b" onclick="fetchAdifFromSd('${safeFull}')">📊 Analizar</button>` : ''}
+            ${isAdi ? `<button class="sm ok-b" onclick="fetchAdifFromSd(${jsq(full)})">📊 Analizar</button>` : ''}
           </div>`;
       return `<tr>
-        <td class="mono"><b>${e.dir ? '📁 ' : '📄 '}${e.name}</b></td>
+        <td class="mono"><b>${e.dir ? '📁 ' : '📄 '}${esc(e.name)}</b></td>
         <td>${e.dir ? 'Carpeta' : 'Archivo'}</td>
         <td class="mono">${e.dir ? '--' : formatBytes(e.size)}</td>
         <td>${act}</td>
@@ -4683,13 +4704,13 @@ function parseAdifText(txt, sourceName) {
 
   adifQsos.reverse();
   $('adifSummaryBar').innerHTML =
-    `<strong style="color:var(--ok)">${sourceName}</strong>: <b>${adifQsos.length}</b> QSOs · <b>${workedCalls.size}</b> indicativos únicos` +
-    (bestDx ? ` · ODX: <b style="color:var(--acc)">${bestDx}</b>` : '') +
+    `<strong style="color:var(--ok)">${esc(sourceName)}</strong>: <b>${adifQsos.length}</b> QSOs · <b>${workedCalls.size}</b> indicativos únicos` +
+    (bestDx ? ` · ODX: <b style="color:var(--acc)">${esc(bestDx)}</b>` : '') +
     ` · Cruce Worked-Before activo en DX Cluster`;
 
   const pills = [
-    ...Object.entries(bandCounts).map(([b, n]) => `<span class="tag acc">${b}: ${n}</span>`),
-    ...Object.entries(modeCounts).map(([m, n]) => `<span class="tag">${m}: ${n}</span>`)
+    ...Object.entries(bandCounts).map(([b, n]) => `<span class="tag acc">${esc(b)}: ${n}</span>`),
+    ...Object.entries(modeCounts).map(([m, n]) => `<span class="tag">${esc(m)}: ${n}</span>`)
   ];
   $('adifBreakdown').innerHTML = pills.join('');
   parseAdifText._odx = bestDx;
@@ -4711,13 +4732,13 @@ function renderAdifTable() {
   $('tbAdifQsos').innerHTML = rows.slice(0, 100).map(x => {
     const dt = x.date.length === 8 ? `${x.date.slice(0,4)}-${x.date.slice(4,6)}-${x.date.slice(6,8)}` : x.date;
     return `<tr>
-      <td class="mono">${dt}</td>
-      <td class="mono">${x.time}Z</td>
-      <td class="mono" style="font-weight:800;color:var(--vfo)">${x.call}</td>
-      <td class="mono">${x.band}</td>
-      <td class="mono">${x.mode}</td>
-      <td class="mono">${x.grid}</td>
-      <td class="mono">${x.rst}</td>
+      <td class="mono">${esc(dt)}</td>
+      <td class="mono">${esc(x.time)}Z</td>
+      <td class="mono" style="font-weight:800;color:var(--vfo)">${esc(x.call)}</td>
+      <td class="mono">${esc(x.band)}</td>
+      <td class="mono">${esc(x.mode)}</td>
+      <td class="mono">${esc(x.grid)}</td>
+      <td class="mono">${esc(x.rst)}</td>
     </tr>`;
   }).join('');
 }
@@ -4860,6 +4881,7 @@ function syncSettingsFromStatus(s) {
     $('cfgOmniPort').value = s.scope.omni_port || 50010;
     $('cfgOmniEn').checked = !!s.scope.omni_en;
   }
+  if (s.remote && !cfgInitialized) for (let i = 0; i < 3; i++) $('cfgRem' + i).checked = !!(s.remote.mask & (1 << i));
   if (s.hid) {
     if (ae !== $('cfgHidEn'))   $('cfgHidEn').checked = !!s.hid.en;
     if (ae !== $('cfgHidSens')) $('cfgHidSens').value = String(s.hid.sens || 1);
@@ -4868,6 +4890,10 @@ function syncSettingsFromStatus(s) {
   cfgInitialized = true;
 }
 
+async function saveRemoteMask() {
+  const r = await apiPost('/api/config', { remote_mask: [0, 1, 2].reduce((m, i) => m | ($('cfgRem' + i).checked ? 1 << i : 0), 0) });
+  if (r.ok) toast('Control remoto guardado');
+}
 async function saveRadioConfig() {
   const addr = parseInt($('cfgAddr').value, 16) || 0x94;
   const r = await apiPost('/api/config', {
@@ -4925,7 +4951,7 @@ async function scanWifiWeb() {
     const j = await apiGet('/api/wifi/scan');
     if (j.ok && Array.isArray(j.aps)) {
       $('selWifiScan').innerHTML = '<option value="">-- Elige red (' + j.aps.length + ') --</option>' +
-        j.aps.map(a => `<option value="${a.ssid}">${a.ssid} (${a.rssi} dBm · ch${a.ch})</option>`).join('');
+        j.aps.map(a => `<option value="${esc(a.ssid)}">${esc(a.ssid)} (${a.rssi} dBm · ch${a.ch})</option>`).join('');
       toast(`Encontradas ${j.aps.length} redes WiFi`);
     }
   } catch (e) {}
@@ -4935,7 +4961,7 @@ async function refreshSavedWifi() {
     const j = await apiGet('/api/wifi/saved');
     if (j.ok && Array.isArray(j.saved) && $('boxWifiSaved')) {
       $('boxWifiSaved').innerHTML = j.saved.length
-        ? j.saved.map((s, i) => `<span class="tag acc">${s} <a href="#" onclick="event.preventDefault();delSavedWifi(${i})" style="color:var(--err);text-decoration:none;margin-left:4px">✕</a></span>`).join('')
+        ? j.saved.map((s, i) => `<span class="tag acc">${esc(s)} <a href="#" onclick="event.preventDefault();delSavedWifi(${i})" style="color:var(--err);text-decoration:none;margin-left:4px">✕</a></span>`).join('')
         : '<span style="font-size:11px;color:var(--tx-dim)">Sin redes WiFi guardadas (AP activo en 192.168.4.1)</span>';
     }
   } catch (e) {}
@@ -4952,7 +4978,7 @@ async function delSavedWifi(idx) {
 }
 async function changeWebPassword() {
   const pw = $('cfgNewPass').value;
-  if (pw.length < 4) { toast('La contraseña debe tener al menos 4 caracteres'); return; }
+  if (pw.length < 8) { toast('De 8 a 35 letras'); return; }
   const r = await apiPost('/api/config', { new_pass: pw });
   if (r.ok) {
     $('cfgNewPass').value = '';
@@ -5341,7 +5367,7 @@ function connectAudioWs() {
   if (wsAud && wsAud.readyState <= 1) return;
   try {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    wsAud = new WebSocket(`${proto}://${location.host}/ws/audio`);
+    wsAud = new WebSocket(`${proto}://${location.host}/ws/audio?token=${encodeURIComponent(authToken)}`);
     wsAud.binaryType = 'arraybuffer';
     wsAud.onopen = () => { try { wsAud.send('hi'); } catch (e) {} };
     wsAud.onmessage = ev => {
@@ -5755,13 +5781,13 @@ function renderDigiTable() {
   }
   tb.innerHTML = digiMsgs.slice(0, 30).map((m, i) => `
     <tr>
-      <td class="mono">${m.utc}</td>
+      <td class="mono">${esc(m.utc)}</td>
       <td class="mono" style="color:var(--ok)">${m.qsyHz ? '--' : (m.db >= 0 ? '+' : '') + m.db}</td>
-      <td class="mono" style="color:var(--vfo)">${m.df}</td>
-      <td class="mono">${m.txt}</td>
+      <td class="mono" style="color:var(--vfo)">${esc(m.df)}</td>
+      <td class="mono">${esc(m.txt)}</td>
       <td>${m.qsyHz
-        ? `<button class="sm primary" onclick="qsyTo(${m.qsyHz},'${m.qsyMode}')">QSY</button>`
-        : `<button class="sm" onclick="setDigiDf(${m.df})">Fijar df</button>`}</td>
+        ? `<button class="sm primary" onclick="qsyTo(${Number(m.qsyHz)},${jsq(m.qsyMode)})">QSY</button>`
+        : `<button class="sm" onclick="setDigiDf(${Number(m.df)})">Fijar df</button>`}</td>
     </tr>
   `).join('');
 }
@@ -5960,6 +5986,7 @@ async function setPttState(on) {
     const r = await apiPost('/api/tx/ptt', { ptt: false });
     stopTxMicCapture();
     if (r.ok) syncTxArmUi(txArmedState, false, false, Number($('selTxTot')?.value || 60));
+    else toast('⚠️ La radio no confirma que ha dejado de transmitir. El ESP32 sigue intentándolo: míralo en la radio.');
   }
 }
 
@@ -6134,7 +6161,7 @@ async function transmitDigiMessage() {
 /* ==================== 16 MEMORIAS NVS + SCAN + F-INP + LOCK + POWER + SOLAR ==================== */
 async function loadMemories() {
   try {
-    const d = await fetch('/api/memories').then(r => r.json());
+    const d = await apiRead('/api/memories');
     if (d && Array.isArray(d.mems) && d.mems.length > 0) memChannels = d.mems;
   } catch (e) {}
   if (!memChannels.length) {
@@ -6157,14 +6184,14 @@ function renderMemories() {
     <div class="mem-cell ${memScanIdx === i ? 'scanning' : ''}">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
         <span class="tag acc" style="font-size:9.5px;padding:1px 5px">M${String(i + 1).padStart(2, '0')}</span>
-        <span class="mono" style="font-size:10px;color:var(--tx-dim)">${m.mode || 'USB'} F${m.filt || 1}</span>
+        <span class="mono" style="font-size:10px;color:var(--tx-dim)">${esc(m.mode || 'USB')} F${Number(m.filt) || 1}</span>
         <button class="sm" style="padding:1px 5px" onclick="saveMemorySlot(${i})" title="Guardar VFO actual en M${i + 1}">💾</button>
       </div>
       <div class="mono" style="font-size:14px;font-weight:800;color:var(--vfo);cursor:pointer" onclick="recallMemorySlot(${i})">
         ${m.freq ? (m.freq / 1000).toFixed(2) + ' kHz' : '---'}
       </div>
-      <div style="font-size:11px;color:var(--tx);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" onclick="recallMemorySlot(${i})" title="${m.label || ''}">
-        ${m.label || 'Vacío'}
+      <div style="font-size:11px;color:var(--tx);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" onclick="recallMemorySlot(${i})" title="${esc(m.label)}">
+        ${esc(m.label || 'Vacío')}
       </div>
     </div>
   `).join('');
@@ -6424,5 +6451,7 @@ bootConsole();
  <button onclick="openFinpModal()" title="Teclado numérico F-INP">⌨️ F-INP</button>
  <button onclick="window.scrollTo({top:0,behavior:'smooth'})" title="Subir arriba">⬆️ Top</button>
 </div>
+<script src="/ingles.js"></script>
+<script src="/extra.js"></script>
 </body>
 </html>

@@ -37,6 +37,7 @@ static uint16_t s_div_mask = 0;
 static uint8_t  s_div_max  = 11;
 static uint32_t s_fps_cnt  = 0;
 static uint32_t s_fps_t0   = 0;
+static uint32_t s_cmd_ms   = 0;
 static int      s_udp_sock = -1;
 static link_scope_cb_t s_cb = NULL;
 
@@ -143,6 +144,7 @@ esp_err_t link_scope_set_enabled(bool en)
     link_bus_unlock();
 
     s_st.enabled     = en;
+    s_cmd_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
     s_st.last_cmd_ok = (r >= 6 && rsp[4] == 0xFB);
     s_div_mask = 0;
     ESP_LOGI(TAG, "Scope CI-V 0x27 -> %s (r=%d, rsp4=0x%02X)", en ? "ON" : "OFF", r, rsp[4]);
@@ -322,9 +324,13 @@ void link_scope_feed_civ_frame(const uint8_t *frame, int len)
         }
 
         if (div_num == div_max) {
+            const uint16_t all = (uint16_t)((1u << (div_max + 1)) - 2u);      /* trozos 1..div_max */
+            if (s_div_mask != all) { s_st.bad_sweeps++; s_div_mask = 0; return; }
             s_st.sweeps_total++;
             s_fps_cnt++;
             uint32_t now = (uint32_t)(esp_timer_get_time() / 1000ULL);
+            /* La radio se acuerda de mandarlo aunque la placa se reinicie: si llega, está encendido */
+            if (!s_st.enabled && now - s_cmd_ms > 2000u) { s_st.enabled = true; s_st.last_cmd_ok = true; }
             if (now - s_fps_t0 >= 1000u) {
                 s_st.fps_x10 = (s_fps_cnt * 10000u) / (now - s_fps_t0);
                 s_fps_cnt = 0;

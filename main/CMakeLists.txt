@@ -11,9 +11,10 @@ idf_component_register(
         "link_wifi.c"
         "link_hid.c"
         "link_web.c"
+        "link_sys.c"
         "link_cli.c"
     INCLUDE_DIRS "."
-    EMBED_TXTFILES "web/index.html"
+    EMBED_TXTFILES "web/index.html" "web/panel.html" "web/extra.js" "web/ingles.js"
     REQUIRES
         lincebus
         nvs_flash
@@ -23,6 +24,11 @@ idf_component_register(
         esp_event
         esp_http_server
         esp_http_client
+        esp_https_server
+        app_update
+        espcoredump
+        esp_app_format
+        bootloader_support
         mbedtls
         cjson
         lwip
