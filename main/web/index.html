@@ -6653,6 +6653,7 @@ let sdrAptX = 0, sdrAptY = 0;
 for (let i = 0; i < 512; i++) sdrHann[i] = 0.5 * (1 - Math.cos(2 * Math.PI * i / 511));
 
 const SDR_BW_MAP = { NFM: 12500, WFM: 180000, AM: 10000, USB: 2700, LSB: 2700, RAW: 125000 };
+const SDR_DEMOD_ID = { NFM: 0, WFM: 1, AM: 2, USB: 3, LSB: 4, RAW: 5 };
 
 function fmtSdrHz(hz) {
   const s = String(Math.round(hz)).padStart(9, '0');
@@ -6676,6 +6677,7 @@ function setSdrDemod(m) {
   if ($('badgeSdrBw')) $('badgeSdrBw').textContent = `BW ${(bw/1000).toFixed(1)} kHz`;
   if ($('txtSdrMode')) $('txtSdrMode').textContent = `Demod: ${sdrDemod} · Bias-T: ${sdrBias?'ON':'OFF'} · HF-DS: ${sdrDs?'ON':'OFF'}`;
   if ($('sdrKpi3V')) $('sdrKpi3V').textContent = sdrSvcName || m;
+  api('/api/sdr/tune', { demod: SDR_DEMOD_ID[m] ?? 0 });
 }
 function sdrTune(obj) {
   /* Actualizar UI inmediatamente para respuesta instantánea, luego confirmar con hardware */
@@ -6838,103 +6840,46 @@ function sdrColor(v) {
 
 const sdrRe = new Float32Array(512), sdrIm = new Float32Array(512);
 
-/* 1) Ingesta I/Q en tiempo real: demodula audio continuo al Ring Buffer + actualiza FFT sin bloquear pintado */
+/* 1) Ingesta de paquetes ligeros desde FPU ESP32-S3: 'SAUD' (PCM16 16kHz) y 'SSPC' (FFT 256-pt @ 15fps) */
 function ingestSdrIq(u8) {
-  const pairs = u8.length >> 1;
-  if (pairs < 512) return;
-
-  /* Estimación suave DC offset del ADC RTL2832U */
-  let mI = 0, mQ = 0;
-  for (let n = 0; n < 512; n++) { mI += u8[n*2]; mQ += u8[n*2+1]; }
-  sdrDcI = sdrDcI * 0.8 + (mI / 512) * 0.2;
-  sdrDcQ = sdrDcQ * 0.8 + (mQ / 512) * 0.2;
-
-  /* Demodulación continua a 16 kHz -> Ring Buffer */
-  if (sdrAudOn) {
-    const dec = Math.max(8, Math.round(sdrRate / 16000));
-    const outN = Math.floor(pairs / dec);
-    if (sdrDemod === 'WFM') {
-      /* WFM (±75 kHz): discriminador FM a tasa completa (250 kSPS) PRIMERO, luego decimación+de-énfasis a 16 kHz! */
-      for (let n = 0; n < outN; n++) {
-        let accY = 0;
-        const base = n * dec * 2;
-        for (let d = 0; d < dec; d++) {
-          const i = (u8[base + d*2] - sdrDcI) / 128;
-          const q = (u8[base + d*2 + 1] - sdrDcQ) / 128;
-          const dot = i * sdrPrevI + q * sdrPrevQ;
-          const crs = q * sdrPrevI - i * sdrPrevQ;
-          accY += Math.atan2(crs, dot + 1e-9);
-          sdrPrevI = i; sdrPrevQ = q;
-        }
-        let y = (accY / dec) * 0.85;
-        if (sdrDeemph) { sdrDeemphY = sdrDeemphY * 0.68 + y * 0.32; y = sdrDeemphY; }
-        sdrAudioDc = sdrAudioDc * 0.995 + y * 0.005;
-        y -= sdrAudioDc;
-        const nxt = (sdrRingW + 1) & (SDR_RING_N - 1);
-        if (nxt !== sdrRingR) {
-          sdrRing[sdrRingW] = Math.max(-0.95, Math.min(0.95, y));
-          sdrRingW = nxt;
-        }
-      }
-    } else {
-      /* NFM / AM / USB / LSB: decimación paso-bajo I/Q a 16 kHz primero, luego demodulación */
-      for (let n = 0; n < outN; n++) {
-        let accI = 0, accQ = 0;
-        const base = n * dec * 2;
-        for (let d = 0; d < dec; d++) {
-          accI += (u8[base + d*2] - sdrDcI);
-          accQ += (u8[base + d*2 + 1] - sdrDcQ);
-        }
-        const i = accI / (dec * 128), q = accQ / (dec * 128);
-        let y = 0;
-        if (sdrDemod === 'AM') {
-          const env = Math.hypot(i, q);
-          sdrAudioDc = sdrAudioDc * 0.992 + env * 0.008;
-          y = (env - sdrAudioDc) * 3.5;
-        } else if (sdrDemod === 'USB' || sdrDemod === 'LSB') {
-          y = i * 3.0;
-        } else {
-          const dot = i * sdrPrevI + q * sdrPrevQ;
-          const crs = q * sdrPrevI - i * sdrPrevQ;
-          y = Math.atan2(crs, dot + 1e-9) * 0.65;
-          if (sdrDeemph) { sdrDeemphY = sdrDeemphY * 0.72 + y * 0.28; y = sdrDeemphY; }
-        }
-        sdrPrevI = i; sdrPrevQ = q;
-        const nxt = (sdrRingW + 1) & (SDR_RING_N - 1);
-        if (nxt !== sdrRingR) {
-          sdrRing[sdrRingW] = Math.max(-0.95, Math.min(0.95, y));
-          sdrRingW = nxt;
-        }
-      }
+  if (u8.length < 16) return;
+  const tag = String.fromCharCode(u8[0], u8[1], u8[2], u8[3]);
+  if (tag === 'SAUD' && u8.length >= 644) {
+    if (!sdrAudOn) return;
+    const dv = new DataView(u8.buffer, u8.byteOffset + 4, 640);
+    for (let i = 0; i < 320; i++) {
+      const s = dv.getInt16(i * 2, true) / 32768.0;
+      const nxt = (sdrRingW + 1) & (SDR_RING_N - 1);
+      if (nxt !== sdrRingR) { sdrRing[sdrRingW] = s; sdrRingW = nxt; }
+    }
+    return;
+  }
+  if (tag === 'SSPC' && u8.length >= 270) {
+    const dv = new DataView(u8.buffer, u8.byteOffset);
+    const fhz = dv.getUint32(4, true), sr = dv.getUint32(8, true);
+    const pkDb = dv.getInt8(12), flDb = dv.getInt8(13);
+    if (sr >= 225000 && sr <= 300000) sdrRate = sr;
+    const bwBins = Math.max(2, Math.round(((SDR_BW_MAP[sdrDemod] || 12500) / sdrRate) * 256));
+    let chanMax = -115, pBin = 256;
+    for (let k = 0; k < 256; k++) {
+      const db = (u8[14 + k] / 2.55) - 100.0;
+      /* Interpolar 256 -> 512 para trazo ultrasuave */
+      sdrAvg[k * 2] = db;
+      sdrAvg[k * 2 + 1] = db;
+      if (db > sdrPeak[k * 2]) { sdrPeak[k * 2] = db; sdrPeak[k * 2 + 1] = db; }
+      else { sdrPeak[k * 2] -= 0.25; sdrPeak[k * 2 + 1] -= 0.25; }
+      if (Math.abs(k - 128) <= bwBins / 2 && db > chanMax) { chanMax = db; pBin = k * 2; }
+    }
+    sdrChanDb = Math.max(chanMax, pkDb - 6);
+    sdrNoiseDb = flDb;
+    sdrPeakBin = pBin;
+    sdrSqlOpen = (sdrChanDb >= sdrSqlDb);
+    const now = performance.now();
+    if (now - sdrLastDrawT >= (1000 / sdrWfFps)) {
+      sdrLastDrawT = now;
+      sdrFftDirty = true;
     }
   }
-
-  /* FFT 512-pt (solo calculada cuando toca refresco de pantalla -> ahorra 80% CPU!) */
-  const now = performance.now();
-  if (now - sdrLastDrawT < (1000 / sdrWfFps)) return;
-  sdrLastDrawT = now;
-
-  for (let n = 0; n < 512; n++) {
-    sdrRe[n] = ((u8[n*2] - sdrDcI) / 128) * sdrHann[n];
-    sdrIm[n] = ((u8[n*2+1] - sdrDcQ) / 128) * sdrHann[n];
-  }
-  fft512(sdrRe, sdrIm);
-
-  let chanMax = -115, pBin = 256, noiseAcc = 0;
-  const bwBins = Math.max(2, Math.round(((SDR_BW_MAP[sdrDemod] || 12500) / sdrRate) * 512));
-  for (let k = 0; k < 512; k++) {
-    const idx = (k + 256) & 511;
-    const mag = Math.sqrt(sdrRe[idx]*sdrRe[idx] + sdrIm[idx]*sdrIm[idx]) / 256;
-    const db = 20 * Math.log10(mag + 1e-6);
-    sdrAvg[k] = sdrAvg[k] * 0.6 + db * 0.4;
-    if (sdrAvg[k] > sdrPeak[k]) sdrPeak[k] = sdrAvg[k];
-    else sdrPeak[k] -= 0.25;
-    noiseAcc += sdrAvg[k];
-    if (Math.abs(k - 256) <= bwBins / 2 && sdrAvg[k] > chanMax) { chanMax = sdrAvg[k]; pBin = k; }
-  }
-  sdrChanDb = chanMax; sdrNoiseDb = noiseAcc / 512; sdrPeakBin = pBin;
-  sdrSqlOpen = (sdrChanDb >= sdrSqlDb);
-  sdrFftDirty = true;
 }
 
 /* 2) Bucle de pintado sincronizado a la velocidad elegida (8/15/25/40 fps) */

@@ -12,6 +12,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -75,8 +76,154 @@ typedef struct {
 
 static rtl_dev_t           s_rtl = { .tcp_fd = -1 };
 static SemaphoreHandle_t   s_rtl_mux = NULL;
-static link_rtlsdr_iq_cb_t s_ws_cb = NULL;
+static link_rtlsdr_ws_cb_t s_ws_cb = NULL;
 static volatile int        s_ws_clients = 0;
+
+/* ---- Motor DSP FPU en ESP32-S3: Demodulador 250 kSPS -> 16 kHz PCM16 + FFT 256-pt @ 15 fps ---- */
+static float    s_dc_i = 127.5f, s_dc_q = 127.5f, s_prev_i = 0.0f, s_prev_q = 0.0f;
+static float    s_deemph = 0.0f, s_aud_dc = 0.0f;
+static uint8_t  s_saud_pkt[4 + 640]; /* 'S','A','U','D' + 320 int16 PCM16 (20 ms @ 16 kHz) */
+static int      s_saud_n = 0;
+static uint8_t  s_sspc_pkt[4 + 4 + 4 + 2 + 256]; /* 'S','S','P','C' + freq + rate + peak/noise + 256 bins */
+static float    s_fft_re[256], s_fft_im[256], s_fft_avg[256];
+static float    s_hann256[256];
+static bool     s_hann_ready = false;
+static int64_t  s_last_spec_us = 0;
+
+static void sdr_fft256(float *re, float *im)
+{
+    const int n = 256;
+    for (int i = 1, j = 0; i < n; i++) {
+        int bit = n >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) {
+            float t = re[i]; re[i] = re[j]; re[j] = t;
+            t = im[i]; im[i] = im[j]; im[j] = t;
+        }
+    }
+    for (int len = 2; len <= n; len <<= 1) {
+        float ang = -6.2831853f / (float)len;
+        float wlenR = cosf(ang), wlenI = sinf(ang);
+        for (int i = 0; i < n; i += len) {
+            float wR = 1.0f, wI = 0.0f;
+            for (int j = 0; j < len / 2; j++) {
+                float uR = re[i + j], uI = im[i + j];
+                float vR = re[i + j + len/2] * wR - im[i + j + len/2] * wI;
+                float vI = re[i + j + len/2] * wI + im[i + j + len/2] * wR;
+                re[i + j] = uR + vR; im[i + j] = uI + vI;
+                re[i + j + len/2] = uR - vR; im[i + j + len/2] = uI - vI;
+                float nR = wR * wlenR - wI * wlenI;
+                wI = wR * wlenI + wI * wlenR; wR = nR;
+            }
+        }
+    }
+}
+
+static void sdr_dsp_process_block(const uint8_t *iq, size_t len)
+{
+    if (!s_ws_cb || s_ws_clients <= 0 || len < 512) return;
+    if (!s_hann_ready) {
+        for (int i = 0; i < 256; i++) {
+            s_hann256[i] = 0.5f * (1.0f - cosf(6.2831853f * (float)i / 255.0f));
+            s_fft_avg[i] = -90.0f;
+        }
+        s_hann_ready = true;
+    }
+
+    size_t pairs = len >> 1;
+    float mI = 0.0f, mQ = 0.0f;
+    for (size_t n = 0; n < 256; n++) { mI += iq[n * 2]; mQ += iq[n * 2 + 1]; }
+    s_dc_i = s_dc_i * 0.85f + (mI * (1.0f / 256.0f)) * 0.15f;
+    s_dc_q = s_dc_q * 0.85f + (mQ * (1.0f / 256.0f)) * 0.15f;
+
+    /* 1. Demodulador FPU continuo -> 16 kHz PCM16 ('SAUD', solo 32 KB/s) */
+    int dec = (int)(s_st.sample_rate / 16000UL);
+    if (dec < 8) dec = 8;
+    int out_n = (int)(pairs / (size_t)dec);
+    uint8_t dm = s_st.demod;
+    int16_t *pcm = (int16_t *)(s_saud_pkt + 4);
+
+    for (int n = 0; n < out_n; n++) {
+        size_t base = (size_t)(n * dec * 2);
+        float y = 0.0f;
+        if (dm == SDR_DEMOD_WFM) {
+            /* WFM (±75 kHz): discriminador FM a 250 kSPS completos, luego promediado a 16 kHz */
+            float accY = 0.0f;
+            for (int d = 0; d < dec; d++) {
+                float fi = ((float)iq[base + d*2] - s_dc_i) * (1.0f / 128.0f);
+                float fq = ((float)iq[base + d*2 + 1] - s_dc_q) * (1.0f / 128.0f);
+                float dot = fi * s_prev_i + fq * s_prev_q;
+                float crs = fq * s_prev_i - fi * s_prev_q;
+                accY += atan2f(crs, dot + 1e-7f);
+                s_prev_i = fi; s_prev_q = fq;
+            }
+            y = (accY / (float)dec) * 0.85f;
+            s_deemph = s_deemph * 0.68f + y * 0.32f;
+            y = s_deemph;
+        } else {
+            /* NFM / AM / USB / LSB: decimación paso-bajo I/Q primero */
+            float accI = 0.0f, accQ = 0.0f;
+            for (int d = 0; d < dec; d++) {
+                accI += ((float)iq[base + d*2] - s_dc_i);
+                accQ += ((float)iq[base + d*2 + 1] - s_dc_q);
+            }
+            float fi = accI / ((float)dec * 128.0f);
+            float fq = accQ / ((float)dec * 128.0f);
+            if (dm == SDR_DEMOD_AM) {
+                y = sqrtf(fi * fi + fq * fq) * 3.0f;
+            } else if (dm == SDR_DEMOD_USB || dm == SDR_DEMOD_LSB) {
+                y = fi * 3.0f;
+            } else {
+                float dot = fi * s_prev_i + fq * s_prev_q;
+                float crs = fq * s_prev_i - fi * s_prev_q;
+                y = atan2f(crs, dot + 1e-7f) * 0.65f;
+                s_deemph = s_deemph * 0.72f + y * 0.28f;
+                y = s_deemph;
+            }
+            s_prev_i = fi; s_prev_q = fq;
+        }
+        s_aud_dc = s_aud_dc * 0.994f + y * 0.006f;
+        y -= s_aud_dc;
+        if (y > 0.95f) y = 0.95f; else if (y < -0.95f) y = -0.95f;
+        pcm[s_saud_n++] = (int16_t)(y * 30000.0f);
+        if (s_saud_n >= 320) {
+            s_saud_pkt[0] = 'S'; s_saud_pkt[1] = 'A'; s_saud_pkt[2] = 'U'; s_saud_pkt[3] = 'D';
+            s_ws_cb(s_saud_pkt, sizeof(s_saud_pkt));
+            s_saud_n = 0;
+        }
+    }
+
+    /* 2. Espectro FFT 256-pt a 15 fps exactos ('SSPC', solo 4 KB/s) */
+    int64_t now = esp_timer_get_time();
+    if (now - s_last_spec_us >= 66000LL) {
+        s_last_spec_us = now;
+        for (int n = 0; n < 256; n++) {
+            s_fft_re[n] = (((float)iq[n*2] - s_dc_i) * (1.0f / 128.0f)) * s_hann256[n];
+            s_fft_im[n] = (((float)iq[n*2 + 1] - s_dc_q) * (1.0f / 128.0f)) * s_hann256[n];
+        }
+        sdr_fft256(s_fft_re, s_fft_im);
+        float pk = -120.0f, fl = 0.0f;
+        s_sspc_pkt[0] = 'S'; s_sspc_pkt[1] = 'S'; s_sspc_pkt[2] = 'P'; s_sspc_pkt[3] = 'C';
+        uint32_t fhz = s_st.freq_hz, sr = s_st.sample_rate;
+        memcpy(s_sspc_pkt + 4, &fhz, 4);
+        memcpy(s_sspc_pkt + 8, &sr, 4);
+        for (int k = 0; k < 256; k++) {
+            int idx = (k + 128) & 255;
+            float mag = sqrtf(s_fft_re[idx]*s_fft_re[idx] + s_fft_im[idx]*s_fft_im[idx]) * (1.0f / 128.0f);
+            float db = 20.0f * log10f(mag + 1e-6f);
+            s_fft_avg[k] = s_fft_avg[k] * 0.55f + db * 0.45f;
+            if (s_fft_avg[k] > pk) pk = s_fft_avg[k];
+            fl += s_fft_avg[k];
+            int v = (int)((s_fft_avg[k] + 100.0f) * 2.55f);
+            if (v < 0) v = 0; else if (v > 255) v = 255;
+            s_sspc_pkt[14 + k] = (uint8_t)v;
+        }
+        s_sspc_pkt[12] = (uint8_t)(int8_t)pk;
+        s_sspc_pkt[13] = (uint8_t)(int8_t)(fl / 256.0f);
+        s_ws_cb(s_sspc_pkt, sizeof(s_sspc_pkt));
+    }
+}
 
 /* ---- Acceso USB Control RTL2832U ---- */
 static int rtl_ctrl_xfer(uint8_t req_type, uint16_t val, uint16_t idx, void *data, uint16_t len)
@@ -406,7 +553,14 @@ esp_err_t link_rtlsdr_set_gain(int32_t tenth_db)
     return ESP_OK;
 }
 
-void link_rtlsdr_set_ws_callback(link_rtlsdr_iq_cb_t cb) { s_ws_cb = cb; }
+esp_err_t link_rtlsdr_set_demod(uint8_t demod)
+{
+    if (demod > SDR_DEMOD_RAW) demod = SDR_DEMOD_NFM;
+    s_st.demod = demod;
+    return ESP_OK;
+}
+
+void link_rtlsdr_set_ws_callback(link_rtlsdr_ws_cb_t cb) { s_ws_cb = cb; }
 void link_rtlsdr_set_ws_clients(int count)
 {
     int prev = s_ws_clients;
@@ -492,7 +646,7 @@ static void rtl_tcp_task(void *arg)
                     }
                 }
                 if (s_ws_clients > 0 && s_ws_cb) {
-                    s_ws_cb(s_rtl.bulk_buf, urb.actual_length);
+                    sdr_dsp_process_block(s_rtl.bulk_buf, urb.actual_length);
                 }
                 s_st.rx_bytes += (uint32_t)urb.actual_length;
                 rate_acc += (uint32_t)urb.actual_length;

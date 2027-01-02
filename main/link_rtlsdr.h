@@ -20,12 +20,22 @@ extern "C" {
 #define LINK_RTL_DEFAULT_FREQ   144800000UL  /* 144.800 MHz APRS 2m */
 #define LINK_RTL_DEFAULT_RATE   250000UL     /* 250 kSPS (500 KB/s, seguro en USB 1.1 FS) */
 
+typedef enum {
+    SDR_DEMOD_NFM = 0,
+    SDR_DEMOD_WFM = 1,
+    SDR_DEMOD_AM  = 2,
+    SDR_DEMOD_USB = 3,
+    SDR_DEMOD_LSB = 4,
+    SDR_DEMOD_RAW = 5,
+} link_rtlsdr_demod_t;
+
 typedef struct {
     bool     connected;
     bool     streaming;
     bool     tuner_r820t;
     bool     bias_t;
     uint8_t  direct_sampling; /* 0=off, 1=I-ADC, 2=Q-ADC (RTL-SDR Blog V3 HF) */
+    uint8_t  demod;           /* link_rtlsdr_demod_t */
     uint16_t vid;
     uint16_t pid;
     uint32_t freq_hz;
@@ -38,11 +48,11 @@ typedef struct {
     bool     tcp_client;
 } link_rtlsdr_status_t;
 
-typedef void (*link_rtlsdr_iq_cb_t)(const uint8_t *iq, size_t len);
+typedef void (*link_rtlsdr_ws_cb_t)(const uint8_t *pkt, size_t len);
 
 esp_err_t link_rtlsdr_init(void);
 void      link_rtlsdr_get_status(link_rtlsdr_status_t *out);
-void      link_rtlsdr_set_ws_callback(link_rtlsdr_iq_cb_t cb);
+void      link_rtlsdr_set_ws_callback(link_rtlsdr_ws_cb_t cb);
 void      link_rtlsdr_set_ws_clients(int count);
 
 /* Control directo (API web / CLI / rtl_tcp / LINCE-BUS) */
@@ -51,6 +61,7 @@ esp_err_t link_rtlsdr_set_sample_rate(uint32_t sps);
 esp_err_t link_rtlsdr_set_bias_t(bool on);
 esp_err_t link_rtlsdr_set_direct_sampling(uint8_t mode);
 esp_err_t link_rtlsdr_set_gain(int32_t tenth_db);
+esp_err_t link_rtlsdr_set_demod(uint8_t demod);
 
 #ifdef __cplusplus
 }

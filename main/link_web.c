@@ -154,10 +154,10 @@ static void on_audio_rx_frame(const uint8_t *pkt, size_t len)
     queue_both(aud_ws_send_work, &s_aud_ws_busy);
 }
 
-/* WebSocket dedicado /ws/sdr (I/Q 8-bit 4096 B del RTL-SDR V3 para LINCE-Web) */
+/* WebSocket dedicado /ws/sdr ('SAUD' 644 B PCM16 @ 16kHz + 'SSPC' 270 B FFT @ 15fps -> ~35 KB/s!) */
 static httpd_handle_t s_sdr_ws_hd = NULL;
 static int            s_sdr_ws_fd = -1;
-static uint8_t        s_sdr_ws_pkt[4096];
+static uint8_t        s_sdr_ws_pkt[700];
 static size_t         s_sdr_ws_len  = 0;
 static volatile bool  s_sdr_ws_busy = false;
 static uint8_t        s_sdr_ws_err  = 0;
@@ -1925,6 +1925,7 @@ static esp_err_t h_sdr_tune(httpd_req_t *req)
         if ((v = cJSON_GetObjectItem(j, "freq")) && cJSON_IsNumber(v)) { ok = (link_rtlsdr_set_freq((uint32_t)v->valuedouble) == ESP_OK); }
         if ((v = cJSON_GetObjectItem(j, "gain")) && cJSON_IsNumber(v)) { link_rtlsdr_set_gain((int32_t)v->valueint); ok = true; }
         if ((v = cJSON_GetObjectItem(j, "bias_t")) && cJSON_IsBool(v)) { link_rtlsdr_set_bias_t(cJSON_IsTrue(v)); ok = true; }
+        if ((v = cJSON_GetObjectItem(j, "demod")) && cJSON_IsNumber(v)) { link_rtlsdr_set_demod((uint8_t)v->valueint); ok = true; }
         cJSON_Delete(j);
     }
     link_rtlsdr_status_t st; link_rtlsdr_get_status(&st);
