@@ -154,22 +154,23 @@ static void on_audio_rx_frame(const uint8_t *pkt, size_t len)
     queue_both(aud_ws_send_work, &s_aud_ws_busy);
 }
 
-/* WebSocket dedicado /ws/sdr (I/Q 8-bit 1024 B del RTL-SDR V3 para LINCE-Web) */
+/* WebSocket dedicado /ws/sdr (I/Q 8-bit 4096 B del RTL-SDR V3 para LINCE-Web) */
 static httpd_handle_t s_sdr_ws_hd = NULL;
 static int            s_sdr_ws_fd = -1;
-static uint8_t        s_sdr_ws_pkt[1024];
+static uint8_t        s_sdr_ws_pkt[4096];
+static size_t         s_sdr_ws_len  = 0;
 static volatile bool  s_sdr_ws_busy = false;
 static uint8_t        s_sdr_ws_err  = 0;
 
 static void sdr_ws_send_work(void *arg)
 {
     (void)arg;
-    if (!s_sdr_ws_hd || s_sdr_ws_fd < 0) { s_sdr_ws_busy = false; return; }
+    if (!s_sdr_ws_hd || s_sdr_ws_fd < 0 || s_sdr_ws_len == 0) { s_sdr_ws_busy = false; return; }
     httpd_ws_frame_t pkt = {
         .final   = true,
         .type    = HTTPD_WS_TYPE_BINARY,
         .payload = s_sdr_ws_pkt,
-        .len     = sizeof(s_sdr_ws_pkt),
+        .len     = s_sdr_ws_len,
     };
     if (httpd_ws_get_fd_info(s_sdr_ws_hd, s_sdr_ws_fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
         if (++s_sdr_ws_err > 8) { s_sdr_ws_fd = -1; s_sdr_ws_err = 0; link_rtlsdr_set_ws_clients(0); }
@@ -183,8 +184,9 @@ static void sdr_ws_send_work(void *arg)
 
 static void on_sdr_iq_frame(const uint8_t *iq, size_t len)
 {
-    if (!s_sdr_ws_hd || s_sdr_ws_fd < 0 || !iq || len > sizeof(s_sdr_ws_pkt) || s_sdr_ws_busy) return;
+    if (!s_sdr_ws_hd || s_sdr_ws_fd < 0 || !iq || len == 0 || len > sizeof(s_sdr_ws_pkt) || s_sdr_ws_busy) return;
     memcpy(s_sdr_ws_pkt, iq, len);
+    s_sdr_ws_len = len;
     s_sdr_ws_busy = true;
     if (httpd_queue_work(s_sdr_ws_hd, sdr_ws_send_work, NULL) != ESP_OK) s_sdr_ws_busy = false;
 }

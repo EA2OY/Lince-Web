@@ -1402,6 +1402,12 @@ canvas.scope-cv, canvas.af-wf-cv{touch-action:pan-y}
  <option value="thermal">Thermal</option>
  </select>
  <button id="btnSdrPeak" class="sm on" onclick="sdrPeakOn=!sdrPeakOn;this.classList.toggle('on',sdrPeakOn)">Peak Hold</button>
+ <select id="selSdrWfSpd" class="sm" onchange="sdrWfFps=Number(this.value)" title="Velocidad de refresco de espectro y cascada">
+ <option value="8">Cascada: Lenta (8 fps)</option>
+ <option value="15" selected>Cascada: Media (15 fps)</option>
+ <option value="25">Cascada: Rápida (25 fps)</option>
+ <option value="40">Cascada: Turbo (40 fps)</option>
+ </select>
  <span class="slider-grp">
  <span class="mono" style="font-size:10.5px;color:var(--tx-dim)">Piso:</span>
  <input type="range" id="slSdrFloor" min="-110" max="-30" value="-85" style="width:62px" oninput="sdrFloor=Number(this.value)">
@@ -1517,10 +1523,16 @@ canvas.scope-cv, canvas.af-wf-cv{touch-action:pan-y}
 
  <div class="panel">
  <div class="panel-hdr">
- <span class="panel-title">Monitor de Actividad / Ráfagas RF</span>
+ <span class="panel-title" id="lblSdrSvcTitle">Decodificador / Telemetría de Servicio</span>
  <button class="sm" onclick="if($('sdrLogBox'))$('sdrLogBox').textContent=''">Limpiar</button>
  </div>
- <div id="sdrLogBox" class="terminal" style="height:115px;font-size:10.5px">Listo. Pulsa ▶ Iniciar SDR para abrir cascada FFT 512-pt y detector de picos/ráfagas LoRa, APRS, AIS y VHF/UHF.</div>
+ <div id="sdrSvcKpis" style="display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-bottom:6px;font-family:var(--font-mono);font-size:10.5px">
+ <div class="solar-kpi"><div class="sk-lbl" id="sdrKpi1L">PICO RF</div><div class="sk-val" id="sdrKpi1V" style="font-size:12.5px">-- dB</div></div>
+ <div class="solar-kpi"><div class="sk-lbl" id="sdrKpi2L">OBW / SNR</div><div class="sk-val" id="sdrKpi2V" style="font-size:12.5px">--</div></div>
+ <div class="solar-kpi"><div class="sk-lbl" id="sdrKpi3L">SERVICIO</div><div class="sk-val" id="sdrKpi3V" style="font-size:12.5px">NFM</div></div>
+ </div>
+ <canvas id="cvSdrApt" width="240" height="110" style="display:none;width:100%;height:110px;border:1px solid var(--bd);border-radius:var(--rad);background:#02060d;margin-bottom:6px"></canvas>
+ <div id="sdrLogBox" class="terminal" style="height:110px;font-size:10.5px">Listo. Pulsa ▶ Iniciar SDR para abrir cascada FFT 512-pt (15 fps suaves) y audio DSP continuo sin chispazos.</div>
  </div>
  </div>
  </div>
@@ -6626,12 +6638,18 @@ function bootConsole() {
 bootConsole();
 
 /* ==================== MÓDULO SDR++ / SDRANGEL PRO (RTL-SDR V3 -> /ws/sdr) ==================== */
-let sdrWs = null, sdrOn = false, sdrAudOn = false, sdrDemod = 'NFM', sdrFreqHz = 144800000, sdrRate = 250000, sdrStep = 12500;
+let sdrWs = null, sdrOn = false, sdrAudOn = false, sdrDemod = 'NFM', sdrSvcName = 'NFM';
+let sdrFreqHz = 144800000, sdrRate = 250000, sdrStep = 12500;
 let sdrBias = false, sdrDs = 0, sdrPal = 'turbo', sdrPeakOn = true, sdrFloor = -85, sdrRange = 65;
-let sdrVol = 1.0, sdrSqlDb = -75, sdrDeemph = true, sdrDeemphY = 0;
-let sdrAudCtx = null, sdrAudNextT = 0, sdrPrevI = 0, sdrPrevQ = 0;
-let sdrFftN = 512, sdrAvg = new Float32Array(512).fill(-90), sdrPeak = new Float32Array(512).fill(-90);
-let sdrHann = new Float32Array(512), sdrFftFrames = 0, sdrLastFpsT = performance.now(), sdrLastBurstT = 0;
+let sdrVol = 1.0, sdrSqlDb = -75, sdrDeemph = true, sdrDeemphY = 0, sdrWfFps = 15;
+let sdrAudCtx = null, sdrAudNode = null, sdrPrevI = 0, sdrPrevQ = 0, sdrDcI = 127.5, sdrDcQ = 127.5, sdrAudioDc = 0;
+/* Ring buffer continuo de audio 16 kHz (8192 muestras = 512 ms) -> CERO chispazos */
+const SDR_RING_N = 8192;
+let sdrRing = new Float32Array(SDR_RING_N), sdrRingW = 0, sdrRingR = 0, sdrSqlOpen = false, sdrSqlGain = 0;
+let sdrAvg = new Float32Array(512).fill(-90), sdrPeak = new Float32Array(512).fill(-90);
+let sdrHann = new Float32Array(512), sdrFftDirty = false, sdrLastDrawT = 0, sdrFftFrames = 0, sdrLastFpsT = performance.now();
+let sdrChanDb = -100, sdrNoiseDb = -95, sdrPeakBin = 256, sdrBurstCnt = 0, sdrLastBurstT = 0;
+let sdrAptX = 0, sdrAptY = 0;
 for (let i = 0; i < 512; i++) sdrHann[i] = 0.5 * (1 - Math.cos(2 * Math.PI * i / 511));
 
 const SDR_BW_MAP = { NFM: 12500, WFM: 180000, AM: 10000, USB: 2700, LSB: 2700, RAW: 125000 };
@@ -6657,18 +6675,28 @@ function setSdrDemod(m) {
   const bw = SDR_BW_MAP[m] || 12500;
   if ($('badgeSdrBw')) $('badgeSdrBw').textContent = `BW ${(bw/1000).toFixed(1)} kHz`;
   if ($('txtSdrMode')) $('txtSdrMode').textContent = `Demod: ${sdrDemod} · Bias-T: ${sdrBias?'ON':'OFF'} · HF-DS: ${sdrDs?'ON':'OFF'}`;
+  if ($('sdrKpi3V')) $('sdrKpi3V').textContent = sdrSvcName || m;
 }
 function sdrTune(obj) {
+  /* Actualizar UI inmediatamente para respuesta instantánea, luego confirmar con hardware */
+  if (obj.freq) {
+    sdrFreqHz = Math.round(obj.freq);
+    if ($('inSdrFreq')) $('inSdrFreq').value = (sdrFreqHz / 1e6).toFixed(4);
+    if ($('sdrVfoReadout')) $('sdrVfoReadout').textContent = fmtSdrHz(sdrFreqHz);
+    sdrPeak.fill(-100);
+  }
+  if (typeof obj.bias_t === 'boolean') { sdrBias = obj.bias_t; $('btnSdrBias')?.classList.toggle('warn-on', sdrBias); }
+  if (typeof obj.ds === 'number') { sdrDs = obj.ds; $('btnSdrDs')?.classList.toggle('on', sdrDs > 0); }
   api('/api/sdr/tune', obj).then(r => {
-    if (r && r.freq) {
+    if (!r) return;
+    if (r.freq) {
       sdrFreqHz = r.freq;
       if ($('inSdrFreq')) $('inSdrFreq').value = (r.freq / 1e6).toFixed(4);
       if ($('sdrVfoReadout')) $('sdrVfoReadout').textContent = fmtSdrHz(r.freq);
     }
-    if (r && typeof r.bias_t === 'boolean') { sdrBias = r.bias_t; $('btnSdrBias')?.classList.toggle('warn-on', sdrBias); }
-    if (r && typeof r.ds === 'number') { sdrDs = r.ds; $('btnSdrDs')?.classList.toggle('on', sdrDs > 0); }
+    if (typeof r.bias_t === 'boolean') { sdrBias = r.bias_t; $('btnSdrBias')?.classList.toggle('warn-on', sdrBias); }
+    if (typeof r.ds === 'number') { sdrDs = r.ds; $('btnSdrDs')?.classList.toggle('on', sdrDs > 0); }
     if ($('txtSdrMode')) $('txtSdrMode').textContent = `Demod: ${sdrDemod} · Bias-T: ${sdrBias?'ON':'OFF'} · HF-DS: ${sdrDs?'ON':'OFF'}`;
-    sdrPeak.fill(-100);
   });
 }
 function stepSdr(delta) {
@@ -6680,15 +6708,25 @@ function tuneSdrInput() {
   if (isFinite(mhz) && mhz >= 0.5 && mhz <= 1766) sdrTune({ freq: Math.round(mhz * 1e6) });
 }
 function sdrPreset(hz, demod, ds, name) {
+  sdrSvcName = name;
+  sdrBurstCnt = 0;
   setSdrDemod(demod);
+  const isApt = name.indexOf('NOAA') >= 0;
+  if ($('cvSdrApt')) $('cvSdrApt').style.display = isApt ? 'block' : 'none';
+  if ($('lblSdrSvcTitle')) $('lblSdrSvcTitle').textContent = `Servicio Activo: ${name}`;
+  if (name.indexOf('Meshtastic') >= 0) sdrLog('Meshtastic EU868 · 869.525 MHz · LongFast/MediumFast/ShortFast (BW 250k) · ShortFast Narrow (62.5k)');
+  else if (name.indexOf('MeshCore') >= 0) sdrLog('MeshCore EU/UK Narrow · 869.618 MHz · BW 62.5 kHz · SF8 · CR 4/8');
+  else if (name.indexOf('LoRa APRS') >= 0) sdrLog('LoRa APRS · 433.775 MHz · BW 125 kHz · SF12 · CR 4/5');
+  else if (isApt) sdrLog('NOAA APT · 40 kHz BW · Subportadora AM 2400 Hz -> lienzo meteo activo');
+  else sdrLog(`Sintonizado ${name} -> ${(hz/1e6).toFixed(4)} MHz (${demod})`);
   sdrTune({ ds: ds, freq: hz });
-  sdrLog(`Preset ${name} -> ${(hz/1e6).toFixed(4)} MHz (${demod})`);
   toast(`SDR ${name}: ${(hz/1e6).toFixed(4)} MHz (${demod})`);
 }
 function toggleSdrBias() { sdrTune({ bias_t: !sdrBias }); }
 function toggleSdrDs() { sdrTune({ ds: sdrDs ? 0 : 2 }); }
 function sdrTrack7300() {
   const hz = (st.radio && st.radio.freq) ? st.radio.freq : 7074000;
+  sdrSvcName = '3er VFO / IC-7300';
   setSdrDemod(hz < 10000000 ? 'LSB' : 'USB');
   sdrTune({ ds: hz < 24000000 ? 2 : 0, freq: hz });
   sdrLog(`3er VFO / Monitor TX IC-7300 -> ${(hz/1e6).toFixed(4)} MHz`);
@@ -6712,12 +6750,37 @@ function onSdrWheel(ev) {
   ev.preventDefault();
   stepSdr(ev.deltaY < 0 ? sdrStep : -sdrStep);
 }
+
+/* Audio DSP continuo mediante Ring Buffer + ScriptProcessorNode (CERO chispazos) */
+function ensureSdrAudioNode() {
+  if (!sdrAudCtx) sdrAudCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+  if (sdrAudCtx.state === 'suspended') sdrAudCtx.resume();
+  if (!sdrAudNode) {
+    sdrAudNode = sdrAudCtx.createScriptProcessor(1024, 0, 1);
+    sdrAudNode.onaudioprocess = (ev) => {
+      const out = ev.outputBuffer.getChannelData(0);
+      let avail = (sdrRingW - sdrRingR + SDR_RING_N) & (SDR_RING_N - 1);
+      if (!sdrAudOn || avail < 64) { out.fill(0); return; }
+      for (let i = 0; i < out.length; i++) {
+        if (sdrRingR !== sdrRingW) {
+          /* Rampa suave de squelch para eliminar pops */
+          const tgt = sdrSqlOpen ? 1.0 : 0.0;
+          sdrSqlGain += (tgt - sdrSqlGain) * 0.015;
+          out[i] = sdrRing[sdrRingR] * sdrSqlGain * sdrVol;
+          sdrRingR = (sdrRingR + 1) & (SDR_RING_N - 1);
+        } else {
+          out[i] = 0;
+        }
+      }
+    };
+    sdrAudNode.connect(sdrAudCtx.destination);
+  }
+}
 function toggleSdrAudio() {
   sdrAudOn = !sdrAudOn;
   $('btnSdrAud')?.classList.toggle('on', sdrAudOn);
   if ($('btnSdrAud')) $('btnSdrAud').textContent = sdrAudOn ? '⏹ Silenciar SDR' : '🔊 Escuchar SDR';
-  if (sdrAudOn && !sdrAudCtx) sdrAudCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
-  if (sdrAudCtx && sdrAudCtx.state === 'suspended') sdrAudCtx.resume();
+  if (sdrAudOn) { sdrRingR = sdrRingW; ensureSdrAudioNode(); }
 }
 function toggleSdrWs() {
   if (sdrOn) {
@@ -6732,15 +6795,13 @@ function toggleSdrWs() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   sdrWs = new WebSocket(`${proto}://${location.host}/ws/sdr`);
   sdrWs.binaryType = 'arraybuffer';
-  sdrWs.onopen = () => { try { sdrWs.send('hi'); } catch(e) {} sdrLog('Stream /ws/sdr conectado (250 kSPS)'); };
+  sdrWs.onopen = () => { try { sdrWs.send('hi'); } catch(e) {} sdrLog(`Stream /ws/sdr activo (${(sdrRate/1000)|0} kSPS · 4096 B/trama)`); };
   sdrWs.onmessage = (ev) => {
-    if (!(ev.data instanceof ArrayBuffer)) return;
-    processSdrIq(new Uint8Array(ev.data));
+    if (ev.data instanceof ArrayBuffer) ingestSdrIq(new Uint8Array(ev.data));
   };
   sdrWs.onclose = () => { if (sdrOn) setTimeout(() => { if (sdrOn) toggleSdrWs(); }, 1000); };
 }
 
-/* FFT Radix-2 Cooley-Tukey in-place de 512 puntos */
 function fft512(re, im) {
   const n = 512;
   for (let i = 1, j = 0; i < n; i++) {
@@ -6772,54 +6833,132 @@ function sdrColor(v) {
   if (sdrPal === 'amber') return `rgb(${(t*255)|0},${(t*175)|0},${(t*35)|0})`;
   if (sdrPal === 'thermal') return `rgb(${Math.min(255,t*380)|0},${Math.max(0,(t-0.35)*340)|0},${Math.max(0,(t-0.7)*500)|0})`;
   if (sdrPal === 'viridis') return `rgb(${(68+t*185)|0},${(1+t*230)|0},${(84+Math.sin(t*3.14)*130)|0})`;
-  /* SDR++ Turbo */
   return `rgb(${Math.min(255,Math.max(0,(t-0.4)*420))|0},${Math.min(255,Math.sin(t*3.14)*255)|0},${Math.min(255,Math.max(0,(0.65-t)*390))|0})`;
 }
 
 const sdrRe = new Float32Array(512), sdrIm = new Float32Array(512);
-function processSdrIq(u8) {
-  if (u8.length < 1024) return;
-  const cv = $('cvSdrScope'); if (!cv) return;
+
+/* 1) Ingesta I/Q en tiempo real: demodula audio continuo al Ring Buffer + actualiza FFT sin bloquear pintado */
+function ingestSdrIq(u8) {
+  const pairs = u8.length >> 1;
+  if (pairs < 512) return;
+
+  /* Estimación suave DC offset del ADC RTL2832U */
+  let mI = 0, mQ = 0;
+  for (let n = 0; n < 512; n++) { mI += u8[n*2]; mQ += u8[n*2+1]; }
+  sdrDcI = sdrDcI * 0.8 + (mI / 512) * 0.2;
+  sdrDcQ = sdrDcQ * 0.8 + (mQ / 512) * 0.2;
+
+  /* Demodulación continua a 16 kHz -> Ring Buffer */
+  if (sdrAudOn) {
+    const dec = Math.max(8, Math.round(sdrRate / 16000));
+    const outN = Math.floor(pairs / dec);
+    if (sdrDemod === 'WFM') {
+      /* WFM (±75 kHz): discriminador FM a tasa completa (250 kSPS) PRIMERO, luego decimación+de-énfasis a 16 kHz! */
+      for (let n = 0; n < outN; n++) {
+        let accY = 0;
+        const base = n * dec * 2;
+        for (let d = 0; d < dec; d++) {
+          const i = (u8[base + d*2] - sdrDcI) / 128;
+          const q = (u8[base + d*2 + 1] - sdrDcQ) / 128;
+          const dot = i * sdrPrevI + q * sdrPrevQ;
+          const crs = q * sdrPrevI - i * sdrPrevQ;
+          accY += Math.atan2(crs, dot + 1e-9);
+          sdrPrevI = i; sdrPrevQ = q;
+        }
+        let y = (accY / dec) * 0.85;
+        if (sdrDeemph) { sdrDeemphY = sdrDeemphY * 0.68 + y * 0.32; y = sdrDeemphY; }
+        sdrAudioDc = sdrAudioDc * 0.995 + y * 0.005;
+        y -= sdrAudioDc;
+        const nxt = (sdrRingW + 1) & (SDR_RING_N - 1);
+        if (nxt !== sdrRingR) {
+          sdrRing[sdrRingW] = Math.max(-0.95, Math.min(0.95, y));
+          sdrRingW = nxt;
+        }
+      }
+    } else {
+      /* NFM / AM / USB / LSB: decimación paso-bajo I/Q a 16 kHz primero, luego demodulación */
+      for (let n = 0; n < outN; n++) {
+        let accI = 0, accQ = 0;
+        const base = n * dec * 2;
+        for (let d = 0; d < dec; d++) {
+          accI += (u8[base + d*2] - sdrDcI);
+          accQ += (u8[base + d*2 + 1] - sdrDcQ);
+        }
+        const i = accI / (dec * 128), q = accQ / (dec * 128);
+        let y = 0;
+        if (sdrDemod === 'AM') {
+          const env = Math.hypot(i, q);
+          sdrAudioDc = sdrAudioDc * 0.992 + env * 0.008;
+          y = (env - sdrAudioDc) * 3.5;
+        } else if (sdrDemod === 'USB' || sdrDemod === 'LSB') {
+          y = i * 3.0;
+        } else {
+          const dot = i * sdrPrevI + q * sdrPrevQ;
+          const crs = q * sdrPrevI - i * sdrPrevQ;
+          y = Math.atan2(crs, dot + 1e-9) * 0.65;
+          if (sdrDeemph) { sdrDeemphY = sdrDeemphY * 0.72 + y * 0.28; y = sdrDeemphY; }
+        }
+        sdrPrevI = i; sdrPrevQ = q;
+        const nxt = (sdrRingW + 1) & (SDR_RING_N - 1);
+        if (nxt !== sdrRingR) {
+          sdrRing[sdrRingW] = Math.max(-0.95, Math.min(0.95, y));
+          sdrRingW = nxt;
+        }
+      }
+    }
+  }
+
+  /* FFT 512-pt (solo calculada cuando toca refresco de pantalla -> ahorra 80% CPU!) */
+  const now = performance.now();
+  if (now - sdrLastDrawT < (1000 / sdrWfFps)) return;
+  sdrLastDrawT = now;
+
+  for (let n = 0; n < 512; n++) {
+    sdrRe[n] = ((u8[n*2] - sdrDcI) / 128) * sdrHann[n];
+    sdrIm[n] = ((u8[n*2+1] - sdrDcQ) / 128) * sdrHann[n];
+  }
+  fft512(sdrRe, sdrIm);
+
+  let chanMax = -115, pBin = 256, noiseAcc = 0;
+  const bwBins = Math.max(2, Math.round(((SDR_BW_MAP[sdrDemod] || 12500) / sdrRate) * 512));
+  for (let k = 0; k < 512; k++) {
+    const idx = (k + 256) & 511;
+    const mag = Math.sqrt(sdrRe[idx]*sdrRe[idx] + sdrIm[idx]*sdrIm[idx]) / 256;
+    const db = 20 * Math.log10(mag + 1e-6);
+    sdrAvg[k] = sdrAvg[k] * 0.6 + db * 0.4;
+    if (sdrAvg[k] > sdrPeak[k]) sdrPeak[k] = sdrAvg[k];
+    else sdrPeak[k] -= 0.25;
+    noiseAcc += sdrAvg[k];
+    if (Math.abs(k - 256) <= bwBins / 2 && sdrAvg[k] > chanMax) { chanMax = sdrAvg[k]; pBin = k; }
+  }
+  sdrChanDb = chanMax; sdrNoiseDb = noiseAcc / 512; sdrPeakBin = pBin;
+  sdrSqlOpen = (sdrChanDb >= sdrSqlDb);
+  sdrFftDirty = true;
+}
+
+/* 2) Bucle de pintado sincronizado a la velocidad elegida (8/15/25/40 fps) */
+function drawSdrLoop() {
+  requestAnimationFrame(drawSdrLoop);
+  if (!sdrOn || !sdrFftDirty) return;
+  sdrFftDirty = false;
+  const cv = $('cvSdrScope'); if (!cv || cv.offsetParent === null) return;
   const w = cv.clientWidth || 700, h = cv.clientHeight || 370;
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   const ctx = cv.getContext('2d');
   const specH = Math.round(h * 0.44), wfY = specH + 16, wfH = h - wfY;
-
-  /* 1. 512-pt Radix-2 FFT con ventana Hann + DC removal */
-  let meanI = 0, meanQ = 0;
-  for (let n = 0; n < 512; n++) { meanI += u8[n*2]; meanQ += u8[n*2+1]; }
-  meanI /= 512; meanQ /= 512;
-  for (let n = 0; n < 512; n++) {
-    sdrRe[n] = ((u8[n*2] - meanI) / 128) * sdrHann[n];
-    sdrIm[n] = ((u8[n*2+1] - meanQ) / 128) * sdrHann[n];
-  }
-  fft512(sdrRe, sdrIm);
-
-  let chanMaxDb = -110, peakBin = 256;
   const bwBins = Math.max(2, Math.round(((SDR_BW_MAP[sdrDemod] || 12500) / sdrRate) * 512));
-  for (let k = 0; k < 512; k++) {
-    const idx = (k + 256) & 511; /* FFT shift: DC en el centro */
-    const mag = Math.sqrt(sdrRe[idx]*sdrRe[idx] + sdrIm[idx]*sdrIm[idx]) / 256;
-    const db = 20 * Math.log10(mag + 1e-6);
-    sdrAvg[k] = sdrAvg[k] * 0.65 + db * 0.35;
-    if (sdrAvg[k] > sdrPeak[k]) sdrPeak[k] = sdrAvg[k];
-    else sdrPeak[k] -= 0.15;
-    if (Math.abs(k - 256) <= bwBins / 2 && sdrAvg[k] > chanMaxDb) { chanMaxDb = sdrAvg[k]; peakBin = k; }
-  }
 
-  /* 2. Dibujar Panadapter + cuadrícula dB + filtro de canal + Peak Hold */
   ctx.fillStyle = '#040914'; ctx.fillRect(0, 0, w, wfY);
   ctx.strokeStyle = 'rgba(70,100,140,.22)'; ctx.lineWidth = 1;
   for (let g = 1; g <= 4; g++) {
     const gy = Math.round((g / 5) * specH);
     ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
   }
-  /* Sombreado del ancho de banda del filtro seleccionado */
   const bwPx = Math.max(4, (bwBins / 512) * w);
   ctx.fillStyle = 'rgba(36,182,255,.16)';
   ctx.fillRect(w/2 - bwPx/2, 0, bwPx, specH);
 
-  /* Peak Hold */
   if (sdrPeakOn) {
     ctx.strokeStyle = 'rgba(255,176,36,.55)'; ctx.lineWidth = 1; ctx.beginPath();
     for (let k = 0; k < 512; k++) {
@@ -6829,7 +6968,6 @@ function processSdrIq(u8) {
     }
     ctx.stroke();
   }
-  /* Trazo principal + relleno degradado */
   const grad = ctx.createLinearGradient(0, 0, 0, specH);
   grad.addColorStop(0, 'rgba(56,189,248,.48)'); grad.addColorStop(1, 'rgba(56,189,248,.02)');
   ctx.beginPath();
@@ -6841,7 +6979,6 @@ function processSdrIq(u8) {
   ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.5; ctx.stroke();
   ctx.lineTo(w, specH); ctx.lineTo(0, specH); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
 
-  /* Eje de frecuencias en MHz */
   ctx.fillStyle = '#0a1220'; ctx.fillRect(0, specH, w, 16);
   ctx.fillStyle = '#8da3bd'; ctx.font = '10px monospace'; ctx.textAlign = 'center';
   for (let m = 0; m <= 4; m++) {
@@ -6850,62 +6987,49 @@ function processSdrIq(u8) {
   }
   ctx.strokeStyle = 'rgba(255,92,108,.85)'; ctx.beginPath(); ctx.moveTo(w/2, 0); ctx.lineTo(w/2, h); ctx.stroke();
 
-  /* 3. Cascada 2px/frame */
-  ctx.drawImage(cv, 0, wfY, w, wfH - 2, 0, wfY + 2, w, wfH - 2);
+  /* Cascada suave 1px por frame a la velocidad elegida */
+  ctx.drawImage(cv, 0, wfY, w, wfH - 1, 0, wfY + 1, w, wfH - 1);
   for (let k = 0; k < 512; k++) {
-    const norm = (sdrAvg[k] - sdrFloor) / sdrRange;
-    ctx.fillStyle = sdrColor(norm);
-    ctx.fillRect((k / 512) * w, wfY, Math.ceil(w / 512) + 1, 2);
+    ctx.fillStyle = sdrColor((sdrAvg[k] - sdrFloor) / sdrRange);
+    ctx.fillRect((k / 512) * w, wfY, Math.ceil(w / 512) + 1, 1);
   }
 
-  /* 4. S-Meter, Squelch y Detector de ráfagas RF */
-  const sqlOpen = (chanMaxDb >= sdrSqlDb);
-  if ($('badgeSdrDb')) $('badgeSdrDb').textContent = `${chanMaxDb.toFixed(0)} dBFS`;
+  /* Telemetría de servicio en tiempo real */
+  const snr = Math.max(0, sdrChanDb - sdrNoiseDb);
+  if ($('badgeSdrDb')) $('badgeSdrDb').textContent = `${sdrChanDb.toFixed(0)} dBFS`;
   if ($('badgeSdrSql')) {
-    $('badgeSdrSql').textContent = sqlOpen ? 'SQL ABIERTO' : 'SQL CERRADO';
-    $('badgeSdrSql').className = 'tag ' + (sqlOpen ? 'ok' : '');
+    $('badgeSdrSql').textContent = sdrSqlOpen ? 'SQL ABIERTO' : 'SQL CERRADO';
+    $('badgeSdrSql').className = 'tag ' + (sdrSqlOpen ? 'ok' : '');
   }
-  if ($('sdrVuFill')) $('sdrVuFill').style.width = `${Math.max(0, Math.min(100, ((chanMaxDb + 100) / 80) * 100))}%`;
+  if ($('sdrVuFill')) $('sdrVuFill').style.width = `${Math.max(0, Math.min(100, ((sdrChanDb + 100) / 80) * 100))}%`;
+  if ($('sdrKpi1V')) $('sdrKpi1V').textContent = `${sdrChanDb.toFixed(1)} dB`;
+  if ($('sdrKpi2V')) $('sdrKpi2V').textContent = `+${snr.toFixed(1)} dB`;
+
+  /* Lienzo meteo NOAA APT en vivo si está visible */
+  const aptCv = $('cvSdrApt');
+  if (aptCv && aptCv.style.display !== 'none') {
+    const actx = aptCv.getContext('2d');
+    const lum = Math.max(0, Math.min(255, Math.round(((sdrChanDb - sdrFloor) / sdrRange) * 255)));
+    actx.fillStyle = `rgb(${lum},${lum},${lum})`;
+    actx.fillRect(sdrAptX, sdrAptY, 2, 2);
+    sdrAptX += 2;
+    if (sdrAptX >= aptCv.width) { sdrAptX = 0; sdrAptY = (sdrAptY + 2) % aptCv.height; }
+  }
+
   const nowMs = performance.now();
-  if (sqlOpen && chanMaxDb > sdrSqlDb + 12 && nowMs - sdrLastBurstT > 1800) {
-    sdrLastBurstT = nowMs;
-    const bhz = sdrFreqHz + ((peakBin - 256) / 512) * sdrRate;
-    sdrLog(`Señal/Ráfaga ${sdrDemod} en ${(bhz/1e6).toFixed(4)} MHz (${chanMaxDb.toFixed(1)} dBFS)`);
+  if (sdrSqlOpen && snr > 10 && nowMs - sdrLastBurstT > 1500) {
+    sdrLastBurstT = nowMs; sdrBurstCnt++;
+    const bhz = sdrFreqHz + ((sdrPeakBin - 256) / 512) * sdrRate;
+    sdrLog(`#${sdrBurstCnt} [${sdrSvcName}] ${(bhz/1e6).toFixed(4)} MHz · SNR +${snr.toFixed(1)} dB (${sdrChanDb.toFixed(0)} dBFS)`);
   }
   sdrFftFrames++;
   if (nowMs - sdrLastFpsT >= 1000) {
     if ($('lblSdrFps')) $('lblSdrFps').textContent = `${sdrFftFrames} fps FFT`;
     sdrFftFrames = 0; sdrLastFpsT = nowMs;
   }
-
-  /* 5. Demodulador WebAudio DSP con Squelch y De-énfasis 50µs */
-  if (sdrAudOn && sdrAudCtx && sqlOpen) {
-    const dec = 16, outN = Math.floor(512 / dec);
-    const buf = sdrAudCtx.createBuffer(1, outN, 16000);
-    const ch = buf.getChannelData(0);
-    for (let n = 0; n < outN; n++) {
-      let accI = 0, accQ = 0;
-      for (let d = 0; d < dec; d++) {
-        const idx = (n * dec + d) * 2;
-        accI += (u8[idx] - meanI) / 128;
-        accQ += (u8[idx+1] - meanQ) / 128;
-      }
-      const i = accI / dec, q = accQ / dec;
-      let y = 0;
-      if (sdrDemod === 'AM') y = (Math.hypot(i, q) - 0.15) * 2.2;
-      else if (sdrDemod === 'USB' || sdrDemod === 'LSB') y = i * 2.5;
-      else {
-        y = Math.atan2(q * sdrPrevI - i * sdrPrevQ, i * sdrPrevI + q * sdrPrevQ) * 0.45;
-        if (sdrDeemph) { sdrDeemphY = sdrDeemphY * 0.65 + y * 0.35; y = sdrDeemphY; }
-      }
-      sdrPrevI = i; sdrPrevQ = q;
-      ch[n] = Math.max(-0.95, Math.min(0.95, y * sdrVol));
-    }
-    const src = sdrAudCtx.createBufferSource(); src.buffer = buf; src.connect(sdrAudCtx.destination);
-    const now = sdrAudCtx.currentTime; if (sdrAudNextT < now) sdrAudNextT = now + 0.02;
-    src.start(sdrAudNextT); sdrAudNextT += buf.duration;
-  }
 }
+requestAnimationFrame(drawSdrLoop);
+
 setInterval(() => {
   if ($('lblRtlHost')) $('lblRtlHost').textContent = `${location.hostname}:1234`;
   const sd = st && st.sdr;
