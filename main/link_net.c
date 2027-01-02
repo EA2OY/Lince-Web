@@ -11,6 +11,7 @@
 #include "link_net.h"
 #include "link_wifi.h"
 #include "link_eth.h"
+#include "link_sdr_bus.h"
 #include "link_remote.h"
 #include "link_audio.h"
 #include "link_hid.h"
@@ -330,7 +331,12 @@ bool link_net_handle_bus_frame(const uint8_t *f, int len)
     uint8_t ord = b[0], seq = b[1], dlen = b[2];
     bool is_net = (ord >= LB_ORD_NET_STATUS && ord <= LB_ORD_NET_TCP_CLOSE);
     bool is_cfg = (ord >= LB_ORD_CFG_SUMMARY && ord <= LB_ORD_CFG_REMOTE_GET);
-    if ((!is_net && !is_cfg) || 3 + dlen + 1 != k) return false;
+    bool is_sdr = (ord >= 0x70 && ord <= 0x7F);
+    if ((!is_net && !is_cfg && !is_sdr) || 3 + dlen + 1 != k) return false;
+    if (is_sdr) {
+        s_st.bus_frames++;
+        return link_sdr_bus_handle_frame(ord, seq, b + 3, dlen);
+    }
 
     const uint8_t *d = b + 3;
     s_st.bus_frames++;

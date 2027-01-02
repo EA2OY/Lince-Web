@@ -64,3 +64,31 @@ El ESP32-S3 ya implementa el driver USB y el servidor **`rtl_tcp` (`TCP :1234`)*
   - Desbloquea **`2.048–2.4 MSPS`** en el mismo `RTL-SDR V3`: **ADS-B (`1090 MHz`)** y **DAB+ (`174–230 MHz`, `2.048 MSPS`)** directos por USB.
   - **DVB-T2 (TDT España, 8 MHz):** además del USB 2.0 High-Speed del `ESP32-P4`, requiere un sintonizador con demodulador DVB-T2 hardware (ej. `Si2168` / `CXD2837ER`), ya que el `RTL2832U` solo soporta DVB-T1.
 - **ADS-B en el `ESP32-S3` actual (sin USB 2.0):** viable mediante módulo dedicado `1090 MHz` por UART/GPIO (ej. `GNS5892R` / `AD8313` + comparador).
+
+---
+
+## 6. Puente Completo `LINCE-BUS SDR (0x70..0x76)` para Apps y Pantalla de la IC-7300
+
+El ESP32-S3 actúa como coprocesador SDR completo para la IC-7300 vía `LINCE-BUS` (`CI-V 0x7F`), permitiendo al agente de LINCE-7300 desarrollar un ecosistema entero de apps en la pantalla táctil `480×272`:
+
+### Órdenes `LINCE-BUS SDR` propuestas (0x70..0x76)
+| Orden | Nombre | Dirección | Payload / Función |
+| :--- | :--- | :--- | :--- |
+| `0x70` | `SDR_STATUS` | 7300 → ESP32 | Devuelve `[ok, conn, r820t, bias_t, ds, demod, stereo, pilot_pct, freq_u32, rate_u32, bw_u32, gain_i16, ppm_i16, sig_db_i8, floor_db_i8]` |
+| `0x71` | `SDR_TUNE` | 7300 → ESP32 | `[freq_u32, demod_u8, bw_u32]` — sintoniza al instante sin colisión USB |
+| `0x72` | `SDR_SET_OPT` | 7300 → ESP32 | `[opt, val_i32]` (`0=rate`, `1=gain`, `2=bias_t`, `3=ds`, `4=ppm`, `5=offset_hz`) |
+| `0x73` | `SDR_SPECTRUM` | 7300 → ESP32 | Devuelve 128 o 256 bins (8-bit dB) + `sig_db` + `floor_db` para cascada en tiempo real `480×272` |
+| `0x74` | `SDR_EVENTS_POP` | 7300 → ESP32 | Cola FIFO de eventos decodificados en JSON/binario compacto: **RDS FM (PI/PS/RT)**, **Meshtastic (nodo/mensaje/telemetría)**, **MeshCore (`ADVERT`/`GRP_TXT`)**, **LoRa APRS (`<\xff\x01`)**, **APRS 2m**, **AIS barcos**, **Radiosondas RS41** |
+| `0x75` | `SDR_SAT_LINE` | 7300 → ESP32 | Envía líneas de imagen meteo en escala de grises (128/240 px por línea) para ir pintando fotos de satélites en vivo en la pantalla de la IC-7300 y guardarlas en SD |
+| `0x76` | `SDR_SWEEP_LINE` | 7300 → ESP32 | Barrido panorámico *Looking Glass* multi-MHz (`f_start, step, bins[]`) para analizar bandas enteras (`2m`, `70cm`, `Aérea`, `PMR446`) en la 7300 |
+
+### Nota técnica sobre Audio SDR en la IC-7300 vs LINCE-Web
+- **Datos y visualización en la IC-7300:** el 100 % del espectro (`0x73`), barrido (`0x76`), fotos de satélites (`0x75`), RDS FM, nodos/mensajes **Meshtastic**, **MeshCore**, **LoRa APRS**, **APRS 2m**, **AIS** y **Radiosondas** (`0x74`) fluyen directamente por `LINCE-BUS` a la pantalla táctil `480×272` y a la tarjeta SD de la IC-7300.
+- **Audio del RTL-SDR:** la IC-7300 no enruta audio USB externo hacia su altavoz frontal en modo RX (su códec `PCM2901` USB-OUT solo modula el transmisor en TX). Por tanto, el audio Hi-Fi del RTL-SDR se escucha en **LINCE-Web** (móvil/PC/tablet vía `/ws/sdr` @ `16 kHz PCM16`), en **SDR++ / SDR#** (`rtl_tcp :1234`), o conectando un pequeño DAC I2S (`MAX98357A` / `PCM5102A`, ~2 €) opcional al ESP32-S3 si se desea altavoz físico dedicado junto a la emisora.
+
+### Apps recomendadas para que el agente de LINCE-7300 implemente
+1. **Panel "IC-9700 RX"**: interfaz fiel a la Icom IC-9700 (VFO-A = IC-7300 HF, VFO-B = RTL-SDR VHF/UHF `144/430/1296 MHz`), indicador `STEREO/RDS`, `BIAS-T 4.5V`, cascada inferior y presets rápidos.
+2. **App "Meshtastic / MeshCore Monitor"**: lista de nodos recibidos, telemetría (batería, SNR, saltos) y lector de mensajes de canales públicos (`SFN 869.618`, `LongFast 869.525`, `MeshCore 869.618`) guardando log en la SD.
+3. **App "LoRa APRS / AIS / Radiosondas"**: lista de estaciones, barcos y sondas con distancia/azimut desde el QTH de la IC-7300.
+4. **App "Receptor FM + RDS"**: dial FM táctil en la 7300 con nombre de emisora (`PS`), RadioText (`RT`) y memorias.
+5. **App "Satélites Meteo & Looking Glass"**: recepción y guardado en SD de imágenes meteo + analizador de espectro multi-MHz (estilo PortaPack Looking Glass) y modo Foxhunt/QRM.

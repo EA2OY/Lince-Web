@@ -7,6 +7,7 @@ idf_component_register(
         "link_net.c"
         "link_eth.c"
         "link_rtlsdr.c"
+        "link_sdr_bus.c"
         "link_remote.c"
         "link_cluster.c"
         "link_wifi.c"

@@ -57,11 +57,21 @@ typedef struct {
 } link_rtlsdr_status_t;
 
 typedef void (*link_rtlsdr_ws_cb_t)(const uint8_t *pkt, size_t len);
+typedef void (*link_rtlsdr_pcm_cb_t)(const int16_t *pcm, int count);
+typedef void (*link_rtlsdr_rds_cb_t)(uint16_t pi, uint8_t pty, const char ps[8], const char *rt);
 
 esp_err_t link_rtlsdr_init(void);
 void      link_rtlsdr_get_status(link_rtlsdr_status_t *out);
 void      link_rtlsdr_set_ws_callback(link_rtlsdr_ws_cb_t cb);
 void      link_rtlsdr_set_ws_clients(int count);
+bool      link_rtlsdr_has_web_client(void);
+
+/* Hooks para puente LINCE-BUS SDR (0x70..0x79) */
+void      link_rtlsdr_touch_bus_active(void);
+void      link_rtlsdr_set_bus_pcm_callback(link_rtlsdr_pcm_cb_t cb);
+void      link_rtlsdr_set_rds_callback(link_rtlsdr_rds_cb_t cb);
+void      link_rtlsdr_get_fft_snapshot(float out_db[256], int8_t *out_sig_db, int8_t *out_noise_db);
+esp_err_t link_rtlsdr_set_deemph(uint8_t us); /* 0, 50 o 75 us */
 
 /* Control directo (API web / CLI / rtl_tcp / LINCE-BUS) */
 esp_err_t link_rtlsdr_set_freq(uint32_t hz);

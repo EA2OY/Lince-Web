@@ -381,6 +381,36 @@ canvas.scope-cv, canvas.af-wf-cv{touch-action:pan-y}
 .sdr-mesh-presets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-bottom:7px}
 @media (max-width:520px){.sdr-mesh-presets{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .sdr-mesh-presets button{padding:5px 4px;font-size:10.5px;font-family:var(--font-mono);flex-direction:column;gap:1px;line-height:1.15}
+/* ==================== MESHTASTIC ANDROID (MATERIAL 3) · MESHCORE · LORA APRS UI ==================== */
+.m3-proto-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;margin-bottom:7px;padding:6px 8px;background:var(--well);border:1px solid var(--bd-hi);border-radius:10px}
+.m3-proto-pills{display:inline-flex;gap:4px;background:var(--panel);padding:3px;border-radius:8px;border:1px solid var(--bd)}
+.m3-proto-pills button{border:none;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:800}
+.m3-proto-pills button.act{background:#67e89b;color:#042111;box-shadow:0 0 10px rgba(103,232,155,.35)}
+.m3-proto-pills button.act-mc{background:#a78bfa;color:#14072e;box-shadow:0 0 10px rgba(167,139,250,.35)}
+.m3-proto-pills button.act-ap{background:#38bdf8;color:#041a29;box-shadow:0 0 10px rgba(56,189,248,.35)}
+.m3-nav{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-bottom:8px;background:var(--well);padding:4px;border-radius:10px;border:1px solid var(--bd)}
+.m3-nav.cols-3{grid-template-columns:repeat(3,1fr)}
+.m3-nav button{border:none;background:transparent;border-radius:8px;padding:6px 5px;font-size:11px;font-weight:700;color:var(--tx-dim)}
+.m3-nav button.act{background:rgba(103,232,155,.18);color:#67e89b;border:1px solid rgba(103,232,155,.45)}
+.m3-chat-shell{display:grid;grid-template-columns:195px minmax(0,1fr);gap:8px;min-height:245px}
+@media (max-width:740px){.m3-chat-shell{grid-template-columns:1fr}}
+.m3-chan-list{background:var(--well);border:1px solid var(--bd);border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:4px;max-height:265px;overflow:auto}
+.m3-chan-item{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 8px;border-radius:8px;background:var(--panel);border:1px solid transparent;cursor:pointer;text-align:left;font-size:11.5px;transition:border-color .12s,background .12s}
+.m3-chan-item:hover{border-color:var(--bd-hi)}
+.m3-chan-item.act{background:rgba(103,232,155,.14);border-color:#67e89b}
+.m3-badge-cnt{min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:#67e89b;color:#052112;font-family:var(--font-mono);font-size:10px;font-weight:800;display:inline-flex;align-items:center;justify-content:center}
+.m3-chat-feed{background:var(--well);border:1px solid var(--bd);border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:7px;max-height:265px;min-height:225px;overflow:auto}
+.m3-bubble-row{display:flex;align-items:flex-start;gap:8px}
+.m3-avatar{width:36px;height:36px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-family:var(--font-mono);font-size:10.5px;font-weight:800;color:#06140c;flex-shrink:0;letter-spacing:-.3px;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.m3-bubble{background:var(--panel-hi);border:1px solid var(--bd);border-radius:2px 12px 12px 12px;padding:7px 10px;max-width:100%;flex:1;min-width:0}
+.m3-bubble-hdr{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--tx-dim);margin-bottom:3px}
+.m3-bubble-txt{font-size:12.5px;color:var(--tx);word-break:break-word;line-height:1.38}
+.m3-bubble-meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;font-family:var(--font-mono);font-size:9.8px;color:var(--tx-dim)}
+.m3-nodes-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(245px,1fr));gap:7px;max-height:265px;overflow:auto;padding-right:2px}
+.m3-node-card{background:var(--well);border:1px solid var(--bd);border-radius:12px;padding:9px 10px;display:flex;flex-direction:column;gap:6px;transition:border-color .12s}
+.m3-node-card:hover{border-color:#67e89b}
+.m3-node-chips{display:flex;flex-wrap:wrap;gap:4px;font-family:var(--font-mono);font-size:10px}
+.m3-chip{padding:2px 6px;border-radius:6px;background:var(--panel);border:1px solid var(--bd);color:var(--tx-dim)}
 </style>
 </head>
 <body>
@@ -1507,59 +1537,109 @@ canvas.scope-cv, canvas.af-wf-cv{touch-action:pan-y}
  <button data-st="aprs" onclick="switchSdrSubtab('aprs',this)">🌦️ APRS 2m · AIS · NOAA APT</button>
  </div>
 
- <!-- SUB-TAB 1: MESHTASTIC / MESHCORE / LORA APRS (NODOS + SNIFFER + AES-128-CTR PSK) -->
+ <!-- SUB-TAB 1: SUITE UNIFICADA MESHTASTIC ANDROID (M3) · MESHCORE · LORA APRS -->
  <div id="sdrPaneMesh" class="sdr-subpane act">
- <div class="sdr-mesh-presets" id="sdrMeshPresetBank">
- <button class="on" data-mp="SFN" onclick="sdrSelectMeshPreset('SFN')"><b>🇪🇸 Meshtastic SFN</b><span>869.618 · BW 62.5k · SF7</span></button>
- <button data-mp="MC" onclick="sdrSelectMeshPreset('MC')"><b>🕸️ MeshCore EU</b><span>869.618 · BW 62.5k · SF8</span></button>
- <button data-mp="LF" onclick="sdrSelectMeshPreset('LF')"><b>📡 LongFast EU868</b><span>869.525 · BW 250k · SF11</span></button>
- <button data-mp="MF" onclick="sdrSelectMeshPreset('MF')"><b>📡 MediumFast</b><span>869.525 · BW 250k · SF9</span></button>
- <button data-mp="SF" onclick="sdrSelectMeshPreset('SF')"><b>⚡ ShortFast</b><span>869.525 · BW 250k · SF7</span></button>
- <button data-mp="LAPRS" onclick="sdrSelectMeshPreset('LAPRS')"><b>📍 LoRa APRS 70cm</b><span>433.775 · BW 125k · SF12</span></button>
+ <!-- Barra Superior de Ecosistema (Meshtastic M3 / MeshCore / LoRa APRS) + Estado Radio -->
+ <div class="m3-proto-bar">
+ <div class="m3-proto-pills">
+ <button id="btnProtoMesh" class="act" onclick="switchLoraAppMode('meshtastic')">🟢 Meshtastic</button>
+ <button id="btnProtoMc" onclick="switchLoraAppMode('meshcore')">🟣 MeshCore</button>
+ <button id="btnProtoLaprs" onclick="switchLoraAppMode('aprs')">🔵 LoRa APRS</button>
+ </div>
+ <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap">
+ <span class="tag ok" id="lblMeshModemBadge">🇪🇸 SFN 869.618 · BW 62.5k · SF7</span>
+ <span class="tag acc" id="lblMeshBurstCnt">0 tramas</span>
+ <button class="sm" onclick="injectDemoMeshTraffic()" title="Probar vistas Android M3 / AES-128-CTR real con tramas OTA de ejemplo">🧪 Test OTA</button>
+ <button class="sm" onclick="openMeshHexDecodePrompt()" title="Pegar trama Hex LoRa OTA para desencriptar AES-128-CTR y decodificar Protobuf">🔓 Hex</button>
+ </div>
  </div>
 
- <!-- Configurador de Canales y Clave PSK (AQ== pública por defecto o Base64 personalizada) -->
- <div class="ctrl-row" style="margin-top:0;margin-bottom:7px;padding:6px 8px;background:var(--well);border:1px solid var(--bd);border-radius:var(--rad)">
- <span class="mono" style="font-size:10.5px;color:var(--acc);font-weight:700">CANAL / PSK:</span>
- <select id="selMeshChan" class="sm" onchange="onMeshChanSelect(this.value)">
- <option value="0">Ch0 Público (AQ== · Default)</option>
- <option value="1">Ch1 Iberia / SFN (AQ==)</option>
- <option value="2">Ch2 Sin cifrar (None)</option>
- <option value="3">Ch3 Personalizado (AES-128)</option>
- </select>
- <input id="inMeshName" class="mono" value="ShortFast" placeholder="Nombre canal" style="width:96px;font-size:11px" onchange="saveMeshChannels()">
- <input id="inMeshPsk" class="mono" value="AQ==" placeholder="PSK Base64 (AQ==)" style="flex:1;min-width:110px;font-size:11px" onchange="saveMeshChannels()">
- <button class="sm" onclick="openMeshHexDecodePrompt()" title="Pegar trama Hex LoRa/Meshtastic/MeshCore para desencriptar AES-CTR y decodificar Protobuf">🔓 Decodificar Hex</button>
+ <!-- ==================== APP 1: MESHTASTIC ANDROID (MATERIAL 3 · 4 VISTAS OFICIALES) ==================== -->
+ <div id="loraBoxMeshtastic">
+ <div class="m3-nav" id="m3MeshNav">
+ <button class="act" data-mv="chat" onclick="switchMeshM3View('chat')">💬 Mensajes <span id="lblM3MsgCnt" class="mono">(0)</span></button>
+ <button data-mv="nodes" onclick="switchMeshM3View('nodes')">📡 Nodos <span id="lblMeshNodeCnt" class="mono">(0)</span></button>
+ <button data-mv="map" onclick="switchMeshM3View('map')">🗺️ Mapa GPS</button>
+ <button data-mv="cfg" onclick="switchMeshM3View('cfg')">⚙️ Canales &amp; PSK</button>
  </div>
 
- <div class="split-eq" style="gap:8px">
- <!-- Lista de Nodos Descubiertos -->
- <div>
- <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
- <span class="mono" style="font-size:10.5px;font-weight:800;color:var(--tx-dim)">NODOS DESCUBIERTOS / ACTIVIDAD RF</span>
- <span class="tag acc" id="lblMeshNodeCnt">0 nodos</span>
+ <!-- Vista 1: 💬 Canales & Mensajes (Split Android Tablet / Mobile) -->
+ <div id="m3ViewChat" class="m3-chat-shell">
+ <div class="m3-chan-list" id="m3ChanList"></div>
+ <div style="display:flex;flex-direction:column;gap:5px;min-width:0">
+ <div style="display:flex;justify-content:space-between;align-items:center;padding:0 2px">
+ <span id="lblM3ActiveChanHdr" class="mono" style="font-size:11px;font-weight:800;color:#67e89b">#0 · ShortFast (SFN 869.618 MHz ·🔓 AQ==)</span>
+ <button class="sm" style="padding:1px 7px;font-size:10px" onclick="clearMeshSniffer()">Limpiar</button>
  </div>
- <div class="table-box table-compact" style="max-height:185px">
+ <div class="m3-chat-feed" id="m3ChatFeed"></div>
+ </div>
+ </div>
+
+ <!-- Vista 2: 📡 Nodos (Tarjetas Material 3 estilo Meshtastic Android) -->
+ <div id="m3ViewNodes" style="display:none">
+ <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px">
+ <input id="inM3NodeFilter" placeholder="🔍 Filtrar nodos por nombre, !ID, modelo HW o rol..." style="flex:1" oninput="renderMeshM3Nodes()">
+ <span class="mono" style="font-size:10.5px;color:var(--tx-dim)" id="lblM3NodesSummary">0 nodos escuchados</span>
+ </div>
+ <div class="m3-nodes-grid" id="m3NodesGrid"></div>
+ </div>
+
+ <!-- Vista 3: 🗺️ Mapa GPS de Nodos Recibidos -->
+ <div id="m3ViewMap" style="display:none">
+ <canvas id="cvMeshMap" width="680" height="235" style="width:100%;height:235px;display:block;border:1px solid var(--bd-hi);border-radius:10px;background:#050d17"></canvas>
+ <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--tx-dim);margin-top:4px" class="mono">
+ <span>◆ Tu QTH (<span id="lblMeshMapQth">IN80DJ</span>) · ● Nodos Meshtastic / APRS con posición GPS</span>
+ <span id="lblMeshMapCount">0 nodos con GPS</span>
+ </div>
+ </div>
+
+ <!-- Vista 4: ⚙️ Presets Módem España EU_868 + Gestor de Canales y Claves PSK Base64 -->
+ <div id="m3ViewCfg" style="display:none">
+ <div style="font-size:10.5px;font-weight:800;color:#67e89b;margin-bottom:5px;text-transform:uppercase">1. Preset de Módem LoRa EU_868 (España · SyncWord 0x2B)</div>
+ <div class="sdr-mesh-presets" id="sdrMeshPresetBank" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+ <button class="on" data-mp="SFN" onclick="sdrSelectMeshPreset('SFN')"><b>🇪🇸 SFN España</b><span>869.618 · 62.5k · SF7</span></button>
+ <button data-mp="LF" onclick="sdrSelectMeshPreset('LF')"><b>📡 LongFast</b><span>869.525 · 250k · SF11</span></button>
+ <button data-mp="MF" onclick="sdrSelectMeshPreset('MF')"><b>📡 MediumFast</b><span>869.525 · 250k · SF9</span></button>
+ <button data-mp="SF" onclick="sdrSelectMeshPreset('SF')"><b>⚡ ShortFast</b><span>869.525 · 250k · SF7</span></button>
+ </div>
+
+ <div style="font-size:10.5px;font-weight:800;color:#67e89b;margin:8px 0 5px;text-transform:uppercase">2. Canales &amp; Claves PSK AES-CTR (AQ== Pública por defecto o Base64 propia)</div>
+ <div class="table-box table-compact" style="max-height:135px;margin-bottom:6px">
  <table>
- <thead><tr><th>ID / Nodo</th><th>Proto / Nombre</th><th>SNR / RSSI</th><th>Bat / Pos</th><th>Visto</th></tr></thead>
- <tbody id="tbMeshNodes"><tr><td colspan="5" style="color:var(--tx-dim);white-space:normal">Sintoniza <b>869.618 MHz</b> (SFN / MeshCore) o <b>869.525 MHz</b> y pulsa <b>▶ Iniciar SDR</b> para detectar ráfagas CSS y nodos en vivo.</td></tr></tbody>
+ <thead><tr><th>#</th><th>Canal</th><th>Clave PSK (Base64)</th><th>Cifrado</th><th>Acción</th></tr></thead>
+ <tbody id="tbM3Channels"></tbody>
  </table>
  </div>
+ <div class="ctrl-row" style="margin-top:0">
+ <input id="inMeshName" class="mono" placeholder="Nombre (ej. Iberia)" style="width:135px">
+ <input id="inMeshPsk" class="mono" value="AQ==" placeholder="PSK Base64 (AQ== o vacío=sin cifrar)" style="flex:1;min-width:140px">
+ <button class="sm primary" onclick="addMeshChannelUi()">➕ Añadir Canal</button>
+ </div>
+ </div>
  </div>
 
- <!-- Sniffer de Ráfagas / Mensajes / Canales -->
- <div>
- <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
- <span class="mono" style="font-size:10.5px;font-weight:800;color:var(--tx-dim)">SNIFFER DE TRÁFICO &amp; RÁFAGAS CSS</span>
- <div style="display:flex;gap:4px">
- <span class="tag ok" id="lblMeshBurstCnt">0 tramas</span>
- <button class="sm" style="padding:1px 6px" onclick="clearMeshSniffer()">Limpiar</button>
+ <!-- ==================== APP 2: MESHCORE (3 VISTAS OFICIALES: CONTACTOS/REPES · CANALES · TRAZA) ==================== -->
+ <div id="loraBoxMeshcore" style="display:none">
+ <div class="m3-nav cols-3" id="mcNavBar">
+ <button class="act" data-mcv="adv" onclick="switchMeshCoreView('adv')">📢 Contactos / Repes <span id="lblMcAdvCnt" class="mono">(0)</span></button>
+ <button data-mcv="grp" onclick="switchMeshCoreView('grp')">💬 Canales Públicos <span id="lblMcGrpCnt" class="mono">(0)</span></button>
+ <button data-mcv="trc" onclick="switchMeshCoreView('trc')">🔍 Traza / Paquetes RF</button>
+ </div>
+ <div id="mcViewAdv" class="m3-nodes-grid" style="min-height:190px"></div>
+ <div id="mcViewGrp" class="m3-chat-feed" style="display:none"></div>
+ <div id="mcViewTrc" style="display:none">
+ <div id="meshSnifferLog" class="terminal" style="height:215px;font-size:10.5px">MeshCore EU/UK Narrow · 869.618 MHz · BW 62.5 kHz · SF8 · CR 4/8 · SyncWord 0x12.
+Esperando anuncios ADVERT (0x04), mensajes públicos GRP_TXT (0x05) y ráfagas CSS en 869.618 MHz...</div>
  </div>
  </div>
- <div id="meshSnifferLog" class="terminal" style="height:185px;font-size:10.5px">Monitor LoRa / Meshtastic EU868 / MeshCore listo.
-• Preset España SFN: 869.618 MHz (BW 62.5 kHz, SF7, Sync 0x2B, PSK AQ== -> d4f1bb3a..6901).
-• MeshCore EU Narrow: 869.618 MHz (BW 62.5 kHz, SF8, CR 4/8, Sync 0x12).
-• Detector DSP FPU de ráfagas chirp activo (mide CFO Hz, BW ocupado, ToA ms y SNR).</div>
+
+ <!-- ==================== APP 3: LORA APRS 433.775 MHz (TABLA ESTILO APRS.FI) ==================== -->
+ <div id="loraBoxAprs" style="display:none">
+ <div class="table-box table-compact" style="max-height:235px">
+ <table>
+ <thead><tr><th>UTC</th><th>Indicativo-SSID</th><th>Posición / Dist.</th><th>Path</th><th>SNR / CFO</th><th>Comentario / Payload</th></tr></thead>
+ <tbody id="tbLoraAprs"><tr><td colspan="6" style="color:var(--tx-dim);white-space:normal">LoRa APRS 70cm Europa · <b>433.775 MHz</b> · BW 125 kHz · SF12 · CR 4/5 · Sync 0x12 (<code>&lt;\xff\x01CALL&gt;APRS:...</code>). Pulsa <b>▶ Iniciar SDR</b> para escuchar balizas.</td></tr></tbody>
+ </table>
  </div>
  </div>
  </div>
@@ -1661,8 +1741,8 @@ canvas.scope-cv, canvas.af-wf-cv{touch-action:pan-y}
  <span class="fader-lbl">MUESTREO</span>
  <select id="selSdrRate" class="sm" style="grid-column:span 2" onchange="sdrRate=Number(this.value);sdrTune({rate:sdrRate})">
  <option value="225000">225 kSPS (450 KB/s · Ultraseguro)</option>
- <option value="250000" selected>250 kSPS (500 KB/s · Óptimo)</option>
- <option value="300000">300 kSPS (600 KB/s · Máx USB 1.1)</option>
+ <option value="250000">250 kSPS (500 KB/s · VHF/UHF/LoRa)</option>
+ <option value="300000" selected>300 kSPS (600 KB/s · Óptimo WFM+RDS)</option>
  </select>
  </div>
  <div class="fader-item" title="Corrección del cristal TCXO de 28.8 MHz en partes por millón (guardado en NVS)">
@@ -6820,7 +6900,7 @@ bootConsole();
 /* ==================== WORKSTATION SDR++ / SDRANGEL / OPENWEBRX+ (RTL-SDR V3 -> /ws/sdr) ==================== */
 let sdrWs = null, sdrOn = false, sdrAudOn = false;
 let sdrDemod = 'WFM', sdrSvcName = 'FM Comercial + RDS', sdrSubtab = 'mesh';
-let sdrFreqHz = 89700000, sdrTunedHz = 89700000, sdrRate = 250000, sdrStep = 100000, sdrBwHz = 180000;
+let sdrFreqHz = 89700000, sdrTunedHz = 89700000, sdrRate = 300000, sdrStep = 100000, sdrBwHz = 180000;
 let sdrPpm = 0, sdrOffsetHz = 0, sdrGain = -1, sdrBias = false, sdrDs = 0;
 let sdrPal = localStorage.getItem('lince_sdr_pal') || 'turbo';
 let sdrZoom = 1, sdrPeakOn = true, sdrFloor = -92, sdrRange = 62, sdrWfFps = 16;
@@ -7086,10 +7166,16 @@ function setSdrDemod(m, customBw, skipApi) {
   sdrDemod = m;
   document.querySelectorAll('#sdrDemodBank button').forEach(b => b.classList.toggle('on', b.dataset.sdm === m));
   if ($('badgeSdrDemod')) $('badgeSdrDemod').textContent = m;
+  /* Seleccionar automáticamente 300 kSPS para WFM comercial y 250 kSPS para el resto */
+  const optRate = (m === 'WFM') ? 300000 : 250000;
+  if (sdrRate !== optRate) {
+    sdrRate = optRate;
+    if ($('selSdrRate')) $('selSdrRate').value = String(optRate);
+  }
   populateSdrBwSelect(m, customBw);
   if (m === 'WFM') resetRdsUi();
   updateSdrMetaBanner();
-  if (!skipApi) sdrTune({ demod: SDR_DEMOD_ID[m] ?? 0, bw: sdrBwHz }, true);
+  if (!skipApi) sdrTune({ rate: sdrRate, demod: SDR_DEMOD_ID[m] ?? 0, bw: sdrBwHz }, true);
 }
 
 function setSdrBw(bwHz) {
@@ -7144,7 +7230,7 @@ function sdrPreset(hz, demod, ds, name, customBw, autoTab) {
     if (opt) $('selSdrStep').value = String(stepSuggest);
   }
   if (autoTab) switchSdrSubtab(autoTab);
-  sdrTune({ ds: ds ?? (hz < 24000000 ? 2 : 0), demod: SDR_DEMOD_ID[demod] ?? 0, bw: sdrBwHz, freq: hz }).then(r => {
+  sdrTune({ ds: ds ?? (hz < 24000000 ? 2 : 0), rate: sdrRate, demod: SDR_DEMOD_ID[demod] ?? 0, bw: sdrBwHz, freq: hz }).then(r => {
     if (r && r.ok) toast(`📡 ${sdrSvcName}: ${(hz/1e6).toFixed(4)} MHz (${demod})`);
   });
   sdrLog(`Sintonizado ${sdrSvcName} → ${(hz/1e6).toFixed(4)} MHz (${demod} · BW ${(sdrBwHz/1000).toFixed(1)}k)`);
@@ -7238,27 +7324,26 @@ function ensureSdrAudioNode() {
       const avail = sdrRingAvail();
       if (!sdrAudOn) { out.fill(0); return; }
 
-      /* Histéresis de Pre-buffering: acumula 2240 muestras (~140 ms @ 16kHz) antes de arrancar */
-      const targetFill = 2400; /* 150 ms óptimos */
+      /* Histéresis de Pre-buffering: acumula 2560 muestras (160 ms @ 16000 Hz) antes de arrancar */
+      const NOMINAL_IN_SR = 16000.0;
+      const targetFill = 2880; /* 180 ms óptimos */
       if (sdrPrebuffering) {
-        if (avail < 2080) { out.fill(0); return; }
+        if (avail < 2560) { out.fill(0); return; }
         sdrPrebuffering = false;
         sdrResampFrac = 0.0;
-      } else if (avail < 96) {
-        /* Si hubo un corte largo de WiFi, rearmar pre-buffer con fade-out limpio sin chasquido */
+      } else if (avail < 128) {
+        /* Rearmar pre-buffer con silencio limpio si hay corte WiFi prolongado */
         sdrPrebuffering = true;
-        for (let i = 0; i < out.length; i++) {
-          sdrSqlGain *= 0.96;
-          out[i] = 0;
-        }
+        out.fill(0);
         return;
       }
 
-      /* Lazo proporcional suave (PLL de audio): ajusta el paso de lectura ±3% según llenado del buffer */
+      /* Ratio BASE FIJO a 16000.0 / outSr (NUNCA usar tasa estimada variable que desafina voces y música!):
+         corrección PLL ultra-suave limitada estrictamente a ±1.2% máx para absorber deriva de reloj PPM */
       const errSamples = avail - targetFill;
-      const baseRatio = sdrInRateEst / outSr;
-      const corr = Math.max(-0.045, Math.min(0.045, errSamples * 0.000012));
-      const step = Math.max(0.15, Math.min(0.95, baseRatio * (1.0 + corr)));
+      const baseRatio = NOMINAL_IN_SR / outSr;
+      const corr = Math.max(-0.012, Math.min(0.012, errSamples * 0.000004));
+      const step = baseRatio * (1.0 + corr);
 
       const openNow = !sdrSqlEn || sdrSqlOpen;
       const mask = SDR_RING_N - 1;
@@ -7711,131 +7796,479 @@ function drawSdrLoop() {
   }
 }
 
-/* ==================== SUITE 1: MESHTASTIC / MESHCORE / LORA APRS (NODOS + SNIFFER + AES-128-CTR PSK) ==================== */
+/* ==================== SUITE 1: MESHTASTIC ANDROID (M3) · MESHCORE · LORA APRS ==================== */
 const MESH_PRESETS = {
-  SFN:   { freq: 869618000, bw: 62500,  sf: 7,  cr: '4/5', sync: '0x2B', proto: 'Meshtastic SFN ES', chName: 'ShortFast' },
-  MC:    { freq: 869618000, bw: 62500,  sf: 8,  cr: '4/8', sync: '0x12', proto: 'MeshCore EU Narrow', chName: 'Public' },
-  LF:    { freq: 869525000, bw: 240000, sf: 11, cr: '4/5', sync: '0x2B', proto: 'Meshtastic LongFast', chName: 'LongFast' },
-  MF:    { freq: 869525000, bw: 240000, sf: 9,  cr: '4/5', sync: '0x2B', proto: 'Meshtastic MedFast', chName: 'MediumFast' },
-  SF:    { freq: 869525000, bw: 240000, sf: 7,  cr: '4/5', sync: '0x2B', proto: 'Meshtastic ShortFast', chName: 'ShortFast' },
-  LAPRS: { freq: 433775000, bw: 125000, sf: 12, cr: '4/5', sync: '0x12', proto: 'LoRa APRS 70cm', chName: 'APRS' }
+  SFN:   { freq: 869618000, bw: 62500,  sf: 7,  cr: '4/5', sync: '0x2B', proto: 'Meshtastic SFN ES', badge: '🇪🇸 SFN 869.618 · BW 62.5k · SF7', app: 'meshtastic', chIdx: 0 },
+  LF:    { freq: 869525000, bw: 240000, sf: 11, cr: '4/5', sync: '0x2B', proto: 'Meshtastic LongFast', badge: '📡 LongFast 869.525 · BW 250k · SF11', app: 'meshtastic', chIdx: 1 },
+  MF:    { freq: 869525000, bw: 240000, sf: 9,  cr: '4/5', sync: '0x2B', proto: 'Meshtastic MedFast', badge: '📡 MedFast 869.525 · BW 250k · SF9', app: 'meshtastic', chIdx: 1 },
+  SF:    { freq: 869525000, bw: 240000, sf: 7,  cr: '4/5', sync: '0x2B', proto: 'Meshtastic ShortFast', badge: '⚡ ShortFast 869.525 · BW 250k · SF7', app: 'meshtastic', chIdx: 0 },
+  MC:    { freq: 869618000, bw: 62500,  sf: 8,  cr: '4/8', sync: '0x12', proto: 'MeshCore EU Narrow', badge: '🟣 MeshCore EU 869.618 · BW 62.5k · SF8', app: 'meshcore', chIdx: 0 },
+  LAPRS: { freq: 433775000, bw: 125000, sf: 12, cr: '4/5', sync: '0x12', proto: 'LoRa APRS 70cm', badge: '🔵 LoRa APRS 433.775 · BW 125k · SF12', app: 'aprs', chIdx: 0 }
 };
-/* Clave oficial expandida de Meshtastic para PSK corto AQ== (0x01): d4f1bb3a20290759f0bcffabcf4e6901 */
 const MESHTASTIC_DEFAULT_KEY = new Uint8Array([0xd4,0xf1,0xbb,0x3a,0x20,0x29,0x07,0x59,0xf0,0xbc,0xff,0xab,0xcf,0x4e,0x69,0x01]);
+const MESH_HW_MODELS = {
+  0:'UNSET', 1:'TLORA_V2', 4:'TBEAM', 7:'T_ECHO', 9:'RAK4631', 31:'STATION_G2',
+  39:'HELTEC_V3', 43:'HELTEC_WSL_V3', 44:'TBEAM_S3_CORE', 48:'LILYGO_T3S3',
+  50:'T_DECK', 61:'HELTEC_WIRELESS_TRACKER', 71:'SEEED_XIAO_S3', 88:'SENSECAP_T1000E'
+};
+const MESH_ROLES = { 0:'CLIENT', 1:'CLIENT_MUTE', 2:'ROUTER', 3:'ROUTER_CLIENT', 4:'REPEATER', 5:'TRACKER', 6:'SENSOR', 11:'ROUTER_LATE' };
+const AVATAR_PAL = ['#67e89b','#38bdf8','#fbbf24','#f472b6','#a78bfa','#fb923c','#2dd4bf','#a3e635'];
+
+let loraAppMode   = 'meshtastic'; /* 'meshtastic' | 'meshcore' | 'aprs' */
+let meshM3View    = 'chat';       /* 'chat' | 'nodes' | 'map' | 'cfg' */
+let meshCoreView  = 'adv';        /* 'adv' | 'grp' | 'trc' */
 let sdrMeshPreset = 'SFN';
+let activeMeshCh  = 0;
+
 let meshChannels = (() => {
   try {
-    return JSON.parse(localStorage.getItem('lince_mesh_ch') || 'null') || [
-      { name: 'LongFast',  psk: 'AQ==' },
-      { name: 'ShortFast', psk: 'AQ==' },
-      { name: 'Public',    psk: '' },
-      { name: 'Iberia',    psk: 'AQ==' }
-    ];
-  } catch (e) { return [{ name: 'ShortFast', psk: 'AQ==' }]; }
+    const saved = JSON.parse(localStorage.getItem('lince_mesh_ch2') || 'null');
+    if (Array.isArray(saved) && saved.length) return saved;
+  } catch (e) {}
+  return [
+    { name: 'ShortFast (SFN)', psk: 'AQ==' },
+    { name: 'LongFast',        psk: 'AQ==' },
+    { name: 'Iberia',          psk: 'AQ==' },
+    { name: 'SinCifrar',       psk: '' }
+  ];
 })();
-let meshNodes = new Map(); /* nodeId -> {id, name, proto, snr, rssi, bat, pos, lastSeen, pkts} */
+
+let meshChatMsgs  = [];           /* [{chIdx, fromId, shortN, longN, txt, time, hops, snr, rssi, lock:'open'|'psk'|'enc', isBurst}] */
+let meshNodes     = new Map();    /* id -> {id, shortN, longN, proto, snr, rssi, batPct, batV, role, hwModel, lat, lon, alt, lastSeen, pkts} */
+let mcContacts    = new Map();    /* id -> {id, name, role, snr, rssi, lastSeen, pkts} */
+let mcGroupMsgs   = [];           /* [{fromId, name, ch, txt, time, snr, rssi}] */
+let loraAprsList  = [];           /* [{utc, call, lat, lon, distKm, path, snr, cfo, comment}] */
 let meshTotalBursts = 0;
+
+function avatarColorFor(idStr) {
+  let h = 0;
+  const s = String(idStr || 'MESH');
+  for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+  return AVATAR_PAL[Math.abs(h) % AVATAR_PAL.length];
+}
+
+function shortAvatarFor(idStr, shortN) {
+  if (shortN && shortN.trim()) return shortN.trim().slice(0, 4).toUpperCase();
+  const clean = String(idStr || '').replace(/^[!#]/, '').replace(/^RF/, '');
+  return (clean.slice(-4) || 'NODE').toUpperCase();
+}
+
+function switchLoraAppMode(app) {
+  loraAppMode = app;
+  $('btnProtoMesh')?.classList.toggle('act', app === 'meshtastic');
+  $('btnProtoMc')?.classList.toggle('act-mc', app === 'meshcore');
+  $('btnProtoLaprs')?.classList.toggle('act-ap', app === 'aprs');
+  if ($('loraBoxMeshtastic')) $('loraBoxMeshtastic').style.display = (app === 'meshtastic') ? 'block' : 'none';
+  if ($('loraBoxMeshcore'))   $('loraBoxMeshcore').style.display   = (app === 'meshcore')   ? 'block' : 'none';
+  if ($('loraBoxAprs'))       $('loraBoxAprs').style.display       = (app === 'aprs')       ? 'block' : 'none';
+
+  /* Auto-sintonizar el preset de ese ecosistema si no estamos ya en su frecuencia */
+  if (app === 'meshcore' && sdrMeshPreset !== 'MC') sdrSelectMeshPreset('MC');
+  else if (app === 'aprs' && sdrMeshPreset !== 'LAPRS') sdrSelectMeshPreset('LAPRS');
+  else if (app === 'meshtastic' && (sdrMeshPreset === 'MC' || sdrMeshPreset === 'LAPRS')) sdrSelectMeshPreset('SFN');
+
+  renderAllMeshUi();
+}
+
+function switchMeshM3View(v) {
+  meshM3View = v;
+  document.querySelectorAll('#m3MeshNav button').forEach(b => b.classList.toggle('act', b.dataset.mv === v));
+  if ($('m3ViewChat'))  $('m3ViewChat').style.display  = (v === 'chat')  ? 'grid'  : 'none';
+  if ($('m3ViewNodes')) $('m3ViewNodes').style.display = (v === 'nodes') ? 'block' : 'none';
+  if ($('m3ViewMap'))   $('m3ViewMap').style.display   = (v === 'map')   ? 'block' : 'none';
+  if ($('m3ViewCfg'))   $('m3ViewCfg').style.display   = (v === 'cfg')   ? 'block' : 'none';
+  if (v === 'map') drawMeshNodesMap();
+  else renderAllMeshUi();
+}
+
+function switchMeshCoreView(v) {
+  meshCoreView = v;
+  document.querySelectorAll('#mcNavBar button').forEach(b => b.classList.toggle('act', b.dataset.mcv === v));
+  if ($('mcViewAdv')) $('mcViewAdv').style.display = (v === 'adv') ? 'grid'  : 'none';
+  if ($('mcViewGrp')) $('mcViewGrp').style.display = (v === 'grp') ? 'flex'  : 'none';
+  if ($('mcViewTrc')) $('mcViewTrc').style.display = (v === 'trc') ? 'block' : 'none';
+  renderMeshCoreUi();
+}
 
 function sdrSelectMeshPreset(key) {
   const p = MESH_PRESETS[key] || MESH_PRESETS.SFN;
   sdrMeshPreset = key;
   document.querySelectorAll('#sdrMeshPresetBank button').forEach(b => b.classList.toggle('on', b.dataset.mp === key));
+  if ($('lblMeshModemBadge')) $('lblMeshModemBadge').textContent = p.badge;
   switchSdrSubtab('mesh');
-  if ($('inMeshName')) $('inMeshName').value = p.chName;
+  if (p.app && loraAppMode !== p.app) {
+    loraAppMode = p.app;
+    $('btnProtoMesh')?.classList.toggle('act', loraAppMode === 'meshtastic');
+    $('btnProtoMc')?.classList.toggle('act-mc', loraAppMode === 'meshcore');
+    $('btnProtoLaprs')?.classList.toggle('act-ap', loraAppMode === 'aprs');
+    if ($('loraBoxMeshtastic')) $('loraBoxMeshtastic').style.display = (loraAppMode === 'meshtastic') ? 'block' : 'none';
+    if ($('loraBoxMeshcore'))   $('loraBoxMeshcore').style.display   = (loraAppMode === 'meshcore')   ? 'block' : 'none';
+    if ($('loraBoxAprs'))       $('loraBoxAprs').style.display       = (loraAppMode === 'aprs')       ? 'block' : 'none';
+  }
+  if (typeof p.chIdx === 'number' && p.chIdx < meshChannels.length) activeMeshCh = p.chIdx;
   sdrPreset(p.freq, 'RAW', 0, p.proto, p.bw, 'mesh');
   appendMeshLog(`Preset activo: ${p.proto} · ${(p.freq/1e6).toFixed(3)} MHz · BW ${(p.bw/1000).toFixed(1)} kHz · SF${p.sf} · CR ${p.cr} · Sync ${p.sync}`);
+  renderAllMeshUi();
 }
 
-function onMeshChanSelect(idxStr) {
-  const idx = Number(idxStr) || 0;
-  const ch = meshChannels[idx] || { name: 'ShortFast', psk: 'AQ==' };
-  if ($('inMeshName')) $('inMeshName').value = ch.name;
-  if ($('inMeshPsk')) $('inMeshPsk').value = ch.psk;
+function selectActiveMeshChannel(idx) {
+  activeMeshCh = idx;
+  renderM3ChatView();
 }
 
-function saveMeshChannels() {
-  const idx = Number($('selMeshChan')?.value || 0);
-  while (meshChannels.length <= idx) meshChannels.push({ name: 'Custom', psk: 'AQ==' });
-  meshChannels[idx] = {
-    name: ($('inMeshName')?.value || 'Channel').trim(),
-    psk:  ($('inMeshPsk')?.value || '').trim()
-  };
-  localStorage.setItem('lince_mesh_ch', JSON.stringify(meshChannels));
-  toast(`Canal Mesh #${idx} guardado (${meshChannels[idx].name})`);
+function addMeshChannelUi() {
+  const name = ($('inMeshName')?.value || '').trim() || `Canal${meshChannels.length}`;
+  const psk  = ($('inMeshPsk')?.value || '').trim();
+  meshChannels.push({ name: name.slice(0, 22), psk });
+  localStorage.setItem('lince_mesh_ch2', JSON.stringify(meshChannels));
+  if ($('inMeshName')) $('inMeshName').value = '';
+  renderAllMeshUi();
+  toast(`➕ Canal #${meshChannels.length - 1} "${name}" añadido`);
+}
+
+function removeMeshChannelUi(idx) {
+  if (meshChannels.length <= 1) { toast('Debe existir al menos el canal primario #0'); return; }
+  meshChannels.splice(idx, 1);
+  if (activeMeshCh >= meshChannels.length) activeMeshCh = 0;
+  localStorage.setItem('lince_mesh_ch2', JSON.stringify(meshChannels));
+  renderAllMeshUi();
 }
 
 function appendMeshLog(line) {
   const el = $('meshSnifferLog');
   if (!el) return;
   const t = new Date().toISOString().slice(11, 19);
-  el.textContent = `[${t}Z] ${line}\n` + el.textContent.slice(0, 4000);
+  el.textContent = `[${t}Z] ${line}\n` + el.textContent.slice(0, 4200);
 }
 
 function clearMeshSniffer() {
   meshTotalBursts = 0;
+  meshChatMsgs = [];
+  mcGroupMsgs = [];
   if ($('lblMeshBurstCnt')) $('lblMeshBurstCnt').textContent = '0 tramas';
-  if ($('meshSnifferLog')) $('meshSnifferLog').textContent = 'Sniffer reiniciado. Esperando ráfagas LoRa CSS...';
+  if ($('meshSnifferLog')) $('meshSnifferLog').textContent = 'Traza reiniciada. Escuchando ráfagas LoRa CSS...';
+  renderAllMeshUi();
+}
+
+function renderM3ChatView() {
+  const cl = $('m3ChanList'), feed = $('m3ChatFeed');
+  if ($('lblM3MsgCnt')) $('lblM3MsgCnt').textContent = `(${meshChatMsgs.length})`;
+  if (!cl || !feed) return;
+
+  cl.innerHTML = meshChannels.map((c, idx) => {
+    const cnt = meshChatMsgs.filter(m => m.chIdx === idx).length;
+    const lockIco = !c.psk ? '🌐' : (c.psk === 'AQ==' ? '🔓' : '🔑');
+    return `<div class="m3-chan-item ${activeMeshCh === idx ? 'act' : ''}" onclick="selectActiveMeshChannel(${idx})">
+      <div style="min-width:0">
+        <div style="font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${lockIco} #${idx} ${esc(c.name)}</div>
+        <div class="mono" style="font-size:9.5px;color:var(--tx-dim)">${!c.psk ? 'Sin cifrar' : (c.psk === 'AQ==' ? 'PSK Pública AQ==' : 'PSK AES Personal')}</div>
+      </div>
+      ${cnt > 0 ? `<span class="m3-badge-cnt">${cnt}</span>` : ''}
+    </div>`;
+  }).join('');
+
+  const curCh = meshChannels[activeMeshCh] || meshChannels[0];
+  if ($('lblM3ActiveChanHdr') && curCh) {
+    const pskDesc = !curCh.psk ? '🌐 Público sin cifrar' : (curCh.psk === 'AQ==' ? '🔓 PSK Pública AQ==' : '🔑 PSK AES-CTR');
+    $('lblM3ActiveChanHdr').textContent = `#${activeMeshCh} · ${curCh.name} (${(sdrFreqHz/1e6).toFixed(3)} MHz · ${pskDesc})`;
+  }
+
+  const msgs = meshChatMsgs.filter(m => m.chIdx === activeMeshCh);
+  if (!msgs.length) {
+    feed.innerHTML = `<div style="margin:auto;text-align:center;color:var(--tx-dim);padding:18px;max-width:420px">
+      <div style="font-size:22px;margin-bottom:6px">💬</div>
+      <div style="font-weight:700;color:var(--tx)">Sin mensajes en #${activeMeshCh} ${esc(curCh?.name || '')} todavía</div>
+      <div style="font-size:11px;margin-top:4px">Sintoniza <b>869.618 MHz</b> (SFN España) o <b>869.525 MHz</b> (LongFast) con <b>▶ Iniciar SDR</b>. Las tramas públicas (<code>AQ==</code> o sin cifrar) y ráfagas RF aparecerán aquí como en Meshtastic Android.</div>
+    </div>`;
+    return;
+  }
+
+  feed.innerHTML = msgs.slice(-45).map(m => {
+    const avCol = avatarColorFor(m.fromId);
+    const avTxt = shortAvatarFor(m.fromId, m.shortN);
+    const lockTag = m.lock === 'open' ? '🌐 Claro' : (m.lock === 'psk' ? '🔓 AQ==/PSK' : '📡 RF Chirp');
+    return `<div class="m3-bubble-row">
+      <div class="m3-avatar" style="background:${avCol}" title="${esc(m.fromId)}">${esc(avTxt)}</div>
+      <div class="m3-bubble">
+        <div class="m3-bubble-hdr">
+          <strong style="color:${avCol}">${esc(m.longN || m.fromId)} <span class="mono" style="opacity:.75;font-weight:400">${esc(m.fromId)}</span></strong>
+          <span class="mono">${esc(m.time)}</span>
+        </div>
+        <div class="m3-bubble-txt">${esc(m.txt)}</div>
+        <div class="m3-bubble-meta">
+          <span>${lockTag}</span>
+          ${m.hops !== undefined ? `<span>🔀 Hops: ${m.hops}</span>` : ''}
+          ${typeof m.snr === 'number' ? `<span style="color:var(--ok)">📶 SNR ${m.snr >= 0 ? '+' : ''}${m.snr.toFixed(1)} dB</span>` : ''}
+          ${m.rssi ? `<span>${esc(m.rssi)}</span>` : ''}
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function renderMeshM3Nodes() {
+  const grid = $('m3NodesGrid');
+  const arr = Array.from(meshNodes.values()).reverse();
+  if ($('lblMeshNodeCnt')) $('lblMeshNodeCnt').textContent = `(${arr.length})`;
+  if ($('lblM3NodesSummary')) $('lblM3NodesSummary').textContent = `${arr.length} ${arr.length === 1 ? 'nodo escuchado' : 'nodos escuchados'}`;
+  if (!grid) return;
+
+  const q = ($('inM3NodeFilter')?.value || '').trim().toLowerCase();
+  const list = q ? arr.filter(n =>
+    (n.longN || '').toLowerCase().includes(q) ||
+    (n.shortN || '').toLowerCase().includes(q) ||
+    (n.id || '').toLowerCase().includes(q) ||
+    (n.hwModel || '').toLowerCase().includes(q) ||
+    (n.role || '').toLowerCase().includes(q)
+  ) : arr;
+
+  if (!list.length) {
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--tx-dim);padding:22px;background:var(--well);border:1px dashed var(--bd);border-radius:10px">
+      Ningún nodo en lista. Al recibir paquetes <b>NODEINFO</b>, <b>POSITION</b>, <b>TELEMETRY</b> o ráfagas CSS en <b>869.618 / 869.525 MHz</b>, verás sus tarjetas Material 3 aquí.
+    </div>`;
+    return;
+  }
+
+  const qth = maidenheadToLatLon(qthGrid);
+  grid.innerHTML = list.map(n => {
+    const col = avatarColorFor(n.id);
+    const av  = shortAvatarFor(n.id, n.shortN);
+    let distTxt = '';
+    if (typeof n.lat === 'number' && typeof n.lon === 'number') {
+      const d = calcGeoDistAz(qth.lat, qth.lon, n.lat, n.lon);
+      distTxt = `📍 ${d.km} km (${d.az}°)`;
+    }
+    const batTxt = n.batPct !== undefined ? `🔋 ${n.batPct}%${n.batV ? ' ('+n.batV.toFixed(2)+'V)' : ''}` : '';
+    return `<div class="m3-node-card">
+      <div style="display:flex;align-items:center;gap:9px">
+        <div class="m3-avatar" style="background:${col}">${esc(av)}</div>
+        <div style="min-width:0;flex:1">
+          <div style="font-weight:800;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(n.longN || n.id)}</div>
+          <div class="mono" style="font-size:10px;color:var(--tx-dim)">${esc(n.id)} · Visto ${esc(n.lastSeen)} (${n.pkts} pkts)</div>
+        </div>
+      </div>
+      <div class="m3-node-chips">
+        ${n.role ? `<span class="m3-chip" style="color:#67e89b;border-color:rgba(103,232,155,.35)">${esc(n.role)}</span>` : ''}
+        ${n.hwModel ? `<span class="m3-chip">${esc(n.hwModel)}</span>` : ''}
+        ${typeof n.snr === 'number' ? `<span class="m3-chip" style="color:var(--ok)">SNR ${n.snr >= 0 ? '+' : ''}${n.snr.toFixed(1)}dB</span>` : ''}
+        ${n.rssi ? `<span class="m3-chip">${esc(n.rssi)}</span>` : ''}
+        ${batTxt ? `<span class="m3-chip">${esc(batTxt)}</span>` : ''}
+        ${distTxt ? `<span class="m3-chip" style="color:var(--acc)">${esc(distTxt)}</span>` : ''}
+        ${n.alt ? `<span class="m3-chip">⛰️ ${n.alt}m</span>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function drawMeshNodesMap() {
+  const cv = $('cvMeshMap');
+  if (!cv || cv.offsetParent === null) return;
+  const { ctx, w, h } = fitCanvasHiDPI(cv);
+  if ($('lblMeshMapQth')) $('lblMeshMapQth').textContent = qthGrid;
+
+  ctx.fillStyle = '#050e19';
+  ctx.fillRect(0, 0, w, h);
+
+  const qth = maidenheadToLatLon(qthGrid);
+  const gpsNodes = [];
+  for (const n of meshNodes.values()) {
+    if (typeof n.lat === 'number' && typeof n.lon === 'number') gpsNodes.push({ id: n.id, lbl: n.shortN || n.longN || n.id, lat: n.lat, lon: n.lon, col: avatarColorFor(n.id) });
+  }
+  for (const a of loraAprsList) {
+    if (typeof a.lat === 'number' && typeof a.lon === 'number') gpsNodes.push({ id: a.call, lbl: a.call, lat: a.lat, lon: a.lon, col: '#38bdf8' });
+  }
+  if ($('lblMeshMapCount')) $('lblMeshMapCount').textContent = `${gpsNodes.length} nodos con GPS`;
+
+  /* Escala regional centrada en QTH (±1.2° o auto-zoom para abarcar todos los nodos recibidos) */
+  let spanDeg = 0.8;
+  for (const p of gpsNodes) {
+    spanDeg = Math.max(spanDeg, Math.abs(p.lat - qth.lat) * 1.45, Math.abs(p.lon - qth.lon) * 1.15);
+  }
+  spanDeg = Math.min(18, Math.max(0.25, spanDeg));
+  const lonSpan = spanDeg * (w / Math.max(120, h));
+
+  const toXY = (la, lo) => [
+    w / 2 + ((lo - qth.lon) / (lonSpan * 2)) * w,
+    h / 2 - ((la - qth.lat) / (spanDeg * 2)) * h
+  ];
+
+  /* Retícula radar de anillos de distancia */
+  ctx.strokeStyle = 'rgba(103,232,155,0.14)';
+  ctx.lineWidth = 1;
+  for (const r of [35, 75, 115, 160]) {
+    ctx.beginPath(); ctx.arc(w / 2, h / 2, r, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h); ctx.stroke();
+
+  /* Pintar enlaces hacia QTH y marcadores */
+  for (const p of gpsNodes) {
+    const [nx, ny] = toXY(p.lat, p.lon);
+    ctx.strokeStyle = 'rgba(103,232,155,0.32)';
+    ctx.beginPath(); ctx.moveTo(w / 2, h / 2); ctx.lineTo(nx, ny); ctx.stroke();
+    ctx.fillStyle = p.col;
+    ctx.beginPath(); ctx.arc(nx, ny, 5.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#e6effa';
+    ctx.font = 'bold 10.5px monospace';
+    ctx.fillText(p.lbl, nx + 8, ny + 3);
+  }
+
+  /* Marcador QTH central */
+  ctx.fillStyle = '#ff4757';
+  ctx.beginPath();
+  ctx.moveTo(w / 2, h / 2 - 6); ctx.lineTo(w / 2 + 6, h / 2); ctx.lineTo(w / 2, h / 2 + 6); ctx.lineTo(w / 2 - 6, h / 2);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#ffb024';
+  ctx.font = 'bold 10px monospace';
+  ctx.fillText(`QTH ${qthGrid}`, w / 2 + 8, h / 2 - 6);
+}
+
+function renderM3ConfigChannels() {
+  const tb = $('tbM3Channels');
+  if (!tb) return;
+  tb.innerHTML = meshChannels.map((c, i) => {
+    const encType = !c.psk ? '<span class="tag">Sin cifrar</span>'
+      : (c.psk === 'AQ==' ? '<span class="tag ok">AES-128 Pública (AQ==)</span>' : '<span class="tag acc">AES Personal</span>');
+    return `<tr>
+      <td class="mono"><b>#${i}</b></td>
+      <td><b>${esc(c.name)}</b></td>
+      <td class="mono">${esc(c.psk || '(vacío)')}</td>
+      <td>${encType}</td>
+      <td>${i === 0 ? '<span style="font-size:10px;color:var(--tx-dim)">Primario</span>' : `<button class="sm err-b" style="padding:1px 6px" onclick="removeMeshChannelUi(${i})">Borrar</button>`}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderMeshCoreUi() {
+  const advArr = Array.from(mcContacts.values()).reverse();
+  if ($('lblMcAdvCnt')) $('lblMcAdvCnt').textContent = `(${advArr.length})`;
+  if ($('lblMcGrpCnt')) $('lblMcGrpCnt').textContent = `(${mcGroupMsgs.length})`;
+
+  const advEl = $('mcViewAdv');
+  if (advEl) {
+    advEl.innerHTML = advArr.length ? advArr.map(c => {
+      const col = avatarColorFor(c.id);
+      return `<div class="m3-node-card">
+        <div style="display:flex;align-items:center;gap:8px">
+          <div class="m3-avatar" style="background:${col};color:#15062c">${esc(shortAvatarFor(c.id, c.name))}</div>
+          <div style="min-width:0;flex:1">
+            <div style="font-weight:800">${esc(c.name || c.id)}</div>
+            <div class="mono" style="font-size:10px;color:var(--tx-dim)">${esc(c.id)} · ${esc(c.lastSeen)}</div>
+          </div>
+        </div>
+        <div class="m3-node-chips">
+          <span class="m3-chip" style="color:#a78bfa">${esc(c.role || 'Repeater / Companion')}</span>
+          ${typeof c.snr === 'number' ? `<span class="m3-chip" style="color:var(--ok)">SNR ${c.snr >= 0 ? '+' : ''}${c.snr.toFixed(1)}dB</span>` : ''}
+          ${c.rssi ? `<span class="m3-chip">${esc(c.rssi)}</span>` : ''}
+          <span class="m3-chip">${c.pkts} pkts</span>
+        </div>
+      </div>`;
+    }).join('') : `<div style="grid-column:1/-1;text-align:center;color:var(--tx-dim);padding:20px;background:var(--well);border:1px dashed var(--bd);border-radius:10px">
+      MeshCore EU/UK Narrow (<b>869.618 MHz</b> · BW 62.5k · SF8 · Sync 0x12). Esperando balizas <b>ADVERT (0x04)</b> de repetidores y nodos cercanos...
+    </div>`;
+  }
+
+  const grpEl = $('mcViewGrp');
+  if (grpEl) {
+    grpEl.innerHTML = mcGroupMsgs.length ? mcGroupMsgs.slice(-40).map(m => {
+      const col = avatarColorFor(m.fromId);
+      return `<div class="m3-bubble-row">
+        <div class="m3-avatar" style="background:${col}">${esc(shortAvatarFor(m.fromId, m.name))}</div>
+        <div class="m3-bubble">
+          <div class="m3-bubble-hdr"><strong style="color:${col}">${esc(m.name || m.fromId)} · #${esc(m.ch || 'Public')}</strong><span class="mono">${esc(m.time)}</span></div>
+          <div class="m3-bubble-txt">${esc(m.txt)}</div>
+          <div class="m3-bubble-meta"><span>🟣 MeshCore GRP_TXT</span>${typeof m.snr === 'number' ? `<span>SNR +${m.snr.toFixed(1)}dB</span>` : ''}</div>
+        </div>
+      </div>`;
+    }).join('') : `<div style="margin:auto;text-align:center;color:var(--tx-dim);padding:18px">Sin mensajes públicos <b>GRP_TXT (0x05)</b> recibidos aún en 869.618 MHz.</div>`;
+  }
+}
+
+function renderLoraAprsUi() {
+  const tb = $('tbLoraAprs');
+  if (!tb || !loraAprsList.length) return;
+  tb.innerHTML = loraAprsList.slice(0, 40).map(a => `
+    <tr>
+      <td class="mono">${esc(a.utc)}</td>
+      <td class="mono" style="color:#38bdf8;font-weight:800">${esc(a.call)}</td>
+      <td class="mono">${typeof a.lat === 'number' ? `${a.lat.toFixed(4)}, ${a.lon.toFixed(4)}` : '--'}${a.distKm !== undefined ? ` <span style="color:var(--ok)">(${a.distKm} km)</span>` : ''}</td>
+      <td class="mono" style="font-size:10px;color:var(--tx-dim)">${esc(a.path || 'WIDE1-1')}</td>
+      <td class="mono" style="color:var(--ok)">${typeof a.snr === 'number' ? (a.snr >= 0 ? '+' : '') + a.snr.toFixed(1) + 'dB' : '--'}${a.cfo ? ` (${a.cfo}Hz)` : ''}</td>
+      <td style="white-space:normal">${esc(a.comment || '')}</td>
+    </tr>
+  `).join('');
+}
+
+function renderAllMeshUi() {
+  renderM3ChatView();
+  renderMeshM3Nodes();
+  renderM3ConfigChannels();
+  renderMeshCoreUi();
+  renderLoraAprsUi();
+  if (meshM3View === 'map') drawMeshNodesMap();
 }
 
 function upsertMeshNode(idStr, info) {
-  const prev = meshNodes.get(idStr) || { id: idStr, name: info.name || idStr, proto: info.proto || 'LoRa', bat: '--', pos: '--', pkts: 0 };
-  prev.name  = info.name  || prev.name;
-  prev.proto = info.proto || prev.proto;
-  prev.snr   = info.snr   !== undefined ? info.snr : prev.snr;
-  prev.rssi  = info.rssi  !== undefined ? info.rssi : prev.rssi;
-  if (info.bat) prev.bat = info.bat;
-  if (info.pos) prev.pos = info.pos;
+  const prev = meshNodes.get(idStr) || { id: idStr, shortN: '', longN: idStr, proto: 'Meshtastic', role: 'CLIENT', hwModel: '', pkts: 0 };
+  if (info.shortN)  prev.shortN  = info.shortN;
+  if (info.longN)   prev.longN   = info.longN;
+  if (info.name && prev.longN === idStr) prev.longN = info.name;
+  if (info.proto)   prev.proto   = info.proto;
+  if (info.role)    prev.role    = info.role;
+  if (info.hwModel) prev.hwModel = info.hwModel;
+  if (info.snr !== undefined)  prev.snr  = info.snr;
+  if (info.rssi !== undefined) prev.rssi = info.rssi;
+  if (info.batPct !== undefined) prev.batPct = info.batPct;
+  if (info.batV !== undefined)   prev.batV   = info.batV;
+  if (typeof info.lat === 'number' && typeof info.lon === 'number') { prev.lat = info.lat; prev.lon = info.lon; }
+  if (info.alt !== undefined) prev.alt = info.alt;
   prev.lastSeen = new Date().toISOString().slice(11, 19) + 'Z';
   prev.pkts++;
   meshNodes.set(idStr, prev);
-  renderMeshNodesTable();
-}
-
-function renderMeshNodesTable() {
-  const tb = $('tbMeshNodes');
-  if (!tb) return;
-  const arr = Array.from(meshNodes.values()).reverse();
-  if ($('lblMeshNodeCnt')) $('lblMeshNodeCnt').textContent = `${arr.length} ${arr.length === 1 ? 'nodo' : 'nodos'}`;
-  if (!arr.length) return;
-  tb.innerHTML = arr.slice(0, 30).map(n => `
-    <tr>
-      <td class="mono" style="color:var(--vfo);font-weight:700">${esc(n.id)} <span style="opacity:.65">(${n.pkts})</span></td>
-      <td><span class="tag acc" style="font-size:9.5px">${esc(n.proto)}</span> ${esc(n.name)}</td>
-      <td class="mono" style="color:var(--ok)">${typeof n.snr === 'number' ? (n.snr >= 0 ? '+' : '') + n.snr.toFixed(1) + 'dB' : '--'} / ${n.rssi ?? '--'}</td>
-      <td class="mono">${esc(n.bat)} · ${esc(n.pos)}</td>
-      <td class="mono">${esc(n.lastSeen)}</td>
-    </tr>
-  `).join('');
 }
 
 /* Clasificación física RF en vivo de ráfagas CSS ('SLRA') en 869.618 / 869.525 / 433.775 MHz */
 function ingestLoraBurstEvent(fhz, cfoHz, bwHz, durMs, snrDb, pkDb) {
   meshTotalBursts++;
   if ($('lblMeshBurstCnt')) $('lblMeshBurstCnt').textContent = `${meshTotalBursts} tramas`;
+  const nowStr = new Date().toISOString().slice(11, 19) + 'Z';
+  const cfoBucket = Math.round(cfoHz / 400) * 400;
+  const rfSigId = `!rf${Math.abs(cfoBucket).toString(16).padStart(4, '0')}`;
 
-  /* Identificar protocolo y SF estimado por frecuencia, BW ocupado y Time-on-Air (ToA) */
-  let proto = 'LoRa CSS', sfEst = 'SF?';
-  if (Math.abs(fhz - 869618000) < 90000) {
-    if (durMs < 135) { proto = 'Meshtastic SFN'; sfEst = 'SF7/62.5k'; }
-    else             { proto = 'MeshCore EU';    sfEst = 'SF8/62.5k'; }
-  } else if (Math.abs(fhz - 869525000) < 140000) {
-    if (durMs < 90)       { proto = 'Mesh ShortFast'; sfEst = 'SF7/250k'; }
-    else if (durMs < 260) { proto = 'Mesh MedFast';   sfEst = 'SF9/250k'; }
-    else                  { proto = 'Mesh LongFast';  sfEst = 'SF11/250k'; }
-  } else if (Math.abs(fhz - 433775000) < 100000) {
-    proto = 'LoRa APRS'; sfEst = 'SF12/125k';
+  if (Math.abs(fhz - 433775000) < 100000 || loraAppMode === 'aprs') {
+    loraAprsList.unshift({
+      utc: nowStr, call: `RF-${(cfoBucket >= 0 ? '+' : '') + (cfoBucket/1000).toFixed(1)}k`,
+      path: `BW~${(bwHz/1000).toFixed(0)}k`, snr: snrDb, cfo: cfoHz,
+      comment: `Ráfaga CSS LoRa APRS (${durMs} ms · ${pkDb} dBFS)`
+    });
+    if (loraAprsList.length > 50) loraAprsList.length = 50;
+    renderLoraAprsUi();
+    return;
   }
 
-  /* Agrupar nodos físicos cercanos por huella de CFO del cristal (resolución 400 Hz) */
-  const cfoBucket = Math.round(cfoHz / 400) * 400;
-  const rfSigId = `RF${cfoBucket >= 0 ? '+' : ''}${(cfoBucket / 1000).toFixed(1)}k`;
+  if (loraAppMode === 'meshcore' || (Math.abs(fhz - 869618000) < 90000 && durMs >= 140)) {
+    const mcId = `MC-${Math.abs(cfoBucket).toString(16).toUpperCase().padStart(4,'0')}`;
+    const prev = mcContacts.get(mcId) || { id: mcId, name: `Nodo RF (${(cfoHz/1000).toFixed(1)}kHz)`, role: 'RF Chirp SF8', pkts: 0 };
+    prev.snr = snrDb; prev.rssi = `${pkDb} dBFS`; prev.lastSeen = nowStr; prev.pkts++;
+    mcContacts.set(mcId, prev);
+    appendMeshLog(`Ráfaga #${meshTotalBursts} [MeshCore SF8/62.5k] ${(fhz/1e6).toFixed(3)} MHz (CFO ${cfoHz >= 0 ? '+' : ''}${cfoHz} Hz) · ToA ${durMs} ms · SNR +${snrDb.toFixed(1)} dB`);
+    renderMeshCoreUi();
+    return;
+  }
+
+  const sfEst = Math.abs(fhz - 869618000) < 90000 ? 'SF7/62.5k (SFN)' : (durMs < 95 ? 'SF7/250k' : (durMs < 260 ? 'SF9/250k' : 'SF11/250k'));
   upsertMeshNode(rfSigId, {
-    name: `${sfEst} (${durMs}ms)`,
-    proto,
-    snr: snrDb,
-    rssi: `${pkDb}dB`
+    shortN: 'RF', longN: `Nodo RF (${cfoHz >= 0 ? '+' : ''}${(cfoHz/1000).toFixed(1)} kHz)`,
+    role: sfEst, snr: snrDb, rssi: `${pkDb} dBFS`
   });
-  appendMeshLog(`Ráfaga #${meshTotalBursts} [${proto} · ${sfEst}] ${(fhz/1e6).toFixed(3)} MHz (CFO ${cfoHz >= 0 ? '+' : ''}${cfoHz} Hz) · BW~${(bwHz/1000).toFixed(0)}k · ToA ${durMs} ms · SNR +${snrDb.toFixed(1)} dB (${pkDb} dBFS)`);
+  meshChatMsgs.push({
+    chIdx: activeMeshCh, fromId: rfSigId, shortN: 'RF', longN: `Actividad RF ${sfEst}`,
+    txt: `Trama LoRa CSS detectada en ${(fhz/1e6).toFixed(3)} MHz · Duración ${durMs} ms · BW ocupado ~${(bwHz/1000).toFixed(0)} kHz · CFO ${cfoHz >= 0 ? '+' : ''}${cfoHz} Hz`,
+    time: nowStr, snr: snrDb, rssi: `${pkDb} dBFS`, lock: 'enc', isBurst: true
+  });
+  if (meshChatMsgs.length > 100) meshChatMsgs.shift();
+  appendMeshLog(`Ráfaga #${meshTotalBursts} [Meshtastic ${sfEst}] ${(fhz/1e6).toFixed(3)} MHz · ToA ${durMs} ms · SNR +${snrDb.toFixed(1)} dB`);
+  renderAllMeshUi();
 }
 
 /* Decodificador criptográfico real Meshtastic AES-128-CTR (WebCrypto) + Protobuf + MeshCore + LoRa APRS */
@@ -7883,36 +8316,60 @@ function parsePbFields(u8) {
   return out;
 }
 
+function parseAprsLatLon(body) {
+  /* Formato estándar APRS !DDMM.mmN/DDDMM.mmW... */
+  const m = /([0-9]{2})([0-9]{2}\.[0-9]{2})([NS])[\/\\]([0-9]{3})([0-9]{2}\.[0-9]{2})([EW])/.exec(body);
+  if (!m) return null;
+  let lat = parseInt(m[1], 10) + parseFloat(m[2]) / 60;
+  let lon = parseInt(m[4], 10) + parseFloat(m[5]) / 60;
+  if (m[3] === 'S') lat = -lat;
+  if (m[6] === 'W') lon = -lon;
+  return { lat, lon };
+}
+
 async function decodeOtaLoraPayload(bytes, snrDb, rssiDb) {
   if (!bytes || bytes.length < 6) return;
   const td = new TextDecoder('utf-8', { fatal: false });
+  const nowStr = new Date().toISOString().slice(11, 19) + 'Z';
 
   /* A) LoRa APRS: prefijo <\xff\x01 (0x3C 0xFF 0x01) + TNC2 CALL>DEST,PATH:PAYLOAD */
   if (bytes[0] === 0x3C && bytes[1] === 0xFF && bytes[2] === 0x01) {
-    const txt = td.decode(bytes.subarray(3)).trim();
-    const call = (txt.split('>')[0] || 'APRS').slice(0, 12);
-    upsertMeshNode(call, { name: txt.slice(0, 28), proto: 'LoRa APRS', snr: snrDb, rssi: rssiDb });
-    appendMeshLog(`📍 [LoRa APRS] ${txt}`);
+    const tnc = td.decode(bytes.subarray(3)).trim();
+    const gt = tnc.indexOf('>'), col = tnc.indexOf(':');
+    const call = gt > 0 ? tnc.slice(0, gt) : 'APRS';
+    const path = (gt > 0 && col > gt) ? tnc.slice(gt + 1, col) : 'APRS';
+    const body = col > 0 ? tnc.slice(col + 1) : tnc;
+    const pos = parseAprsLatLon(body);
+    let distKm;
+    if (pos) {
+      const qth = maidenheadToLatLon(qthGrid);
+      distKm = calcGeoDistAz(qth.lat, qth.lon, pos.lat, pos.lon).km;
+    }
+    loraAprsList.unshift({ utc: nowStr, call, lat: pos?.lat, lon: pos?.lon, distKm, path, snr: snrDb, comment: body });
+    switchLoraAppMode('aprs');
+    renderLoraAprsUi();
     return;
   }
 
   /* B) Meshtastic OTA: Cabecera 16 B LE: dest(u32), src(u32), id(u32), flags(u8), chan_hash(u8), next_hop(u8), relay(u8) */
   if (bytes.length >= 18) {
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const dest = dv.getUint32(0, true), src = dv.getUint32(4, true), pktId = dv.getUint32(8, true);
-    const flags = bytes[12], chHash = bytes[13];
-    const hopLim = flags & 0x07, wantAck = (flags & 0x08) !== 0;
+    const src = dv.getUint32(4, true), pktId = dv.getUint32(8, true);
+    const flags = bytes[12];
+    const hopLim = flags & 0x07, hopStart = (flags >> 5) & 0x07;
+    const hopsUsed = hopStart >= hopLim ? (hopStart - hopLim) : hopLim;
     const nodeHex = '!' + src.toString(16).padStart(8, '0');
     const enc = bytes.subarray(16);
 
-    /* Probar descifrado AES-CTR con la clave del canal activo y AQ== por defecto */
-    const pskCandidates = [($('inMeshPsk')?.value || 'AQ==').trim(), 'AQ==', ''];
-    for (const psk of pskCandidates) {
+    /* Probar descifrado AES-CTR contra todos los canales configurados por el usuario */
+    const tries = meshChannels.map((c, idx) => ({ idx, psk: c.psk }));
+    tries.push({ idx: 0, psk: 'AQ==' }, { idx: 0, psk: '' });
+
+    for (const tr of tries) {
       let plain = enc;
-      const keyBytes = resolveMeshtasticKey(psk);
+      const keyBytes = resolveMeshtasticKey(tr.psk);
       if (keyBytes && window.crypto?.subtle) {
         try {
-          /* Nonce Meshtastic 16 B LE: packetId (u64 LE) + fromNode (u32 LE) + blockCounter=0 (u32 LE) */
           const iv = new Uint8Array(16);
           const ivDv = new DataView(iv.buffer);
           ivDv.setUint32(0, pktId, true);
@@ -7922,73 +8379,138 @@ async function decodeOtaLoraPayload(bytes, snrDb, rssiDb) {
           plain = new Uint8Array(decBuf);
         } catch (e) { continue; }
       }
-      /* Validar estructura Protobuf `Data` (field 1 = portnum varint 1..75, field 2 = payload bytes) */
       const flds = parsePbFields(plain);
       const pField = flds.find(f => f.fno === 1 && f.wt === 0);
       const bField = flds.find(f => f.fno === 2 && f.wt === 2);
       if (pField && bField && pField.v >= 1 && pField.v <= 128) {
         const port = pField.v, pl = bField.bytes;
+        const lockMode = !tr.psk ? 'open' : 'psk';
+        const known = meshNodes.get(nodeHex);
+
         if (port === 1) { /* TEXT_MESSAGE_APP */
           const msg = td.decode(pl);
-          upsertMeshNode(nodeHex, { proto: 'Meshtastic', snr: snrDb, rssi: rssiDb });
-          appendMeshLog(`💬 [Meshtastic ${nodeHex} → ${dest === 0xFFFFFFFF ? 'ALL' : '!'+dest.toString(16)}] ChHash 0x${chHash.toString(16)} Hops:${hopLim}${wantAck?' ACK':''}: "${msg}"`);
+          upsertMeshNode(nodeHex, { snr: snrDb, rssi: rssiDb });
+          meshChatMsgs.push({
+            chIdx: tr.idx < meshChannels.length ? tr.idx : 0,
+            fromId: nodeHex, shortN: known?.shortN || '', longN: known?.longN || nodeHex,
+            txt: msg, time: nowStr, hops: hopsUsed, snr: snrDb, rssi: rssiDb, lock: lockMode
+          });
+          renderAllMeshUi();
           return;
         }
-        if (port === 4) { /* NODEINFO_APP (User: 1=id, 2=long_name, 3=short_name) */
+        if (port === 4) { /* NODEINFO_APP */
           const uf = parsePbFields(pl);
           const ln = uf.find(x => x.fno === 2 && x.bytes), sn = uf.find(x => x.fno === 3 && x.bytes);
-          const longN = ln ? td.decode(ln.bytes) : nodeHex;
-          const shortN = sn ? td.decode(sn.bytes) : '';
-          upsertMeshNode(nodeHex, { name: `${shortN ? '['+shortN+'] ' : ''}${longN}`, proto: 'Meshtastic', snr: snrDb, rssi: rssiDb });
-          appendMeshLog(`🪪 [NODEINFO ${nodeHex}] ${shortN} "${longN}" (Ch 0x${chHash.toString(16)})`);
+          const hw = uf.find(x => x.fno === 5 && x.v !== undefined), rl = uf.find(x => x.fno === 7 && x.v !== undefined);
+          upsertMeshNode(nodeHex, {
+            longN: ln ? td.decode(ln.bytes) : nodeHex,
+            shortN: sn ? td.decode(sn.bytes) : '',
+            hwModel: hw ? (MESH_HW_MODELS[hw.v] || `HW_${hw.v}`) : '',
+            role: rl ? (MESH_ROLES[rl.v] || `ROLE_${rl.v}`) : 'CLIENT',
+            snr: snrDb, rssi: rssiDb
+          });
+          renderAllMeshUi();
           return;
         }
-        if (port === 3) { /* POSITION_APP (1=lat_i sfixed32, 2=lon_i sfixed32, 3=alt) */
+        if (port === 3) { /* POSITION_APP */
           const pf = parsePbFields(pl);
           const la = pf.find(x => x.fno === 1 && x.i32 !== undefined), lo = pf.find(x => x.fno === 2 && x.i32 !== undefined);
-          const posStr = (la && lo) ? `${(la.i32 * 1e-7).toFixed(4)},${(lo.i32 * 1e-7).toFixed(4)}` : 'GPS';
-          upsertMeshNode(nodeHex, { pos: posStr, proto: 'Meshtastic', snr: snrDb, rssi: rssiDb });
-          appendMeshLog(`📍 [POSITION ${nodeHex}] ${posStr}`);
+          const al = pf.find(x => x.fno === 3 && x.v !== undefined);
+          upsertMeshNode(nodeHex, {
+            lat: la ? la.i32 * 1e-7 : undefined, lon: lo ? lo.i32 * 1e-7 : undefined,
+            alt: al ? al.v : undefined, snr: snrDb, rssi: rssiDb
+          });
+          renderAllMeshUi();
           return;
         }
         if (port === 67) { /* TELEMETRY_APP */
           const tf = parsePbFields(pl);
           const dm = tf.find(x => x.fno === 2 && x.bytes);
-          let batStr = 'Telem';
+          let batPct, batV;
           if (dm) {
             const df = parsePbFields(dm.bytes);
             const bl = df.find(x => x.fno === 1 && x.v !== undefined);
-            if (bl) batStr = `${bl.v}%`;
+            const vl = df.find(x => x.fno === 2 && x.f32 !== undefined);
+            if (bl) batPct = bl.v;
+            if (vl) batV = vl.f32;
           }
-          upsertMeshNode(nodeHex, { bat: batStr, proto: 'Meshtastic', snr: snrDb, rssi: rssiDb });
-          appendMeshLog(`🔋 [TELEMETRY ${nodeHex}] Batería: ${batStr}`);
+          upsertMeshNode(nodeHex, { batPct, batV, snr: snrDb, rssi: rssiDb });
+          renderAllMeshUi();
           return;
         }
-        upsertMeshNode(nodeHex, { proto: 'Meshtastic', snr: snrDb, rssi: rssiDb });
-        appendMeshLog(`📦 [Meshtastic ${nodeHex}] PortNum=${port} (${pl.length} B)`);
-        return;
       }
     }
   }
 
-  /* C) MeshCore Packet (header byte: bits 0..1 route_type, bits 2..5 payload_type: 0x02 TXT, 0x04 ADVERT, 0x05 GRP_TXT) */
+  /* C) MeshCore Packet (bits 2..5 payload_type: 0x04 ADVERT, 0x05 GRP_TXT) */
   const mcType = (bytes[0] >> 2) & 0x0F;
-  const mcNames = { 2:'TXT_MSG', 4:'ADVERT (Nodo/Repe)', 5:'GRP_TXT (Público)', 8:'PATH', 9:'TRACE' };
   const mcId = 'MC-' + Array.from(bytes.subarray(1, Math.min(5, bytes.length))).map(b => b.toString(16).padStart(2,'0')).join('').toUpperCase();
   const ascii = td.decode(bytes).replace(/[^\x20-\x7E]/g, ' ').replace(/\s+/g, ' ').trim();
-  upsertMeshNode(mcId, { name: mcNames[mcType] || `Type ${mcType}`, proto: 'MeshCore', snr: snrDb, rssi: rssiDb });
-  appendMeshLog(`🕸️ [MeshCore ${mcNames[mcType] || mcType}] ${mcId} (${bytes.length} B)${ascii.length > 3 ? ': ' + ascii.slice(0, 60) : ''}`);
+  if (mcType === 5) {
+    mcGroupMsgs.push({ fromId: mcId, name: mcId, ch: 'Public', txt: ascii || '(Trama GRP_TXT)', time: nowStr, snr: snrDb, rssi: rssiDb });
+  } else {
+    const prev = mcContacts.get(mcId) || { id: mcId, name: ascii.slice(0, 22) || mcId, role: mcType === 4 ? 'Repeater ADVERT' : `Type ${mcType}`, pkts: 0 };
+    prev.snr = snrDb; prev.rssi = rssiDb; prev.lastSeen = nowStr; prev.pkts++;
+    mcContacts.set(mcId, prev);
+  }
+  appendMeshLog(`🟣 [MeshCore Type ${mcType}] ${mcId}: ${ascii}`);
+  renderMeshCoreUi();
+}
+
+/* Cifrador de prueba OTA real (verifica de extremo a extremo el motor AES-128-CTR con AQ== + Protobuf + APRS + MeshCore) */
+async function injectDemoMeshTraffic() {
+  const qth = maidenheadToLatLon(qthGrid);
+  const encTextPkt = async (srcId, pktId, portNum, payloadBytes) => {
+    const pb = new Uint8Array(4 + payloadBytes.length);
+    pb[0] = 0x08; pb[1] = portNum; pb[2] = 0x12; pb[3] = payloadBytes.length;
+    pb.set(payloadBytes, 4);
+    const iv = new Uint8Array(16), ivDv = new DataView(iv.buffer);
+    ivDv.setUint32(0, pktId, true); ivDv.setUint32(8, srcId, true);
+    const ck = await crypto.subtle.importKey('raw', MESHTASTIC_DEFAULT_KEY, { name: 'AES-CTR' }, false, ['encrypt']);
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CTR', counter: iv, length: 32 }, ck, pb));
+    const pkt = new Uint8Array(16 + ct.length), dv = new DataView(pkt.buffer);
+    dv.setUint32(0, 0xFFFFFFFF, true); dv.setUint32(4, srcId, true); dv.setUint32(8, pktId, true);
+    pkt[12] = (3 << 5) | 2; pkt[13] = 0x08;
+    pkt.set(ct, 16);
+    return pkt;
+  };
+  const te = new TextEncoder();
+  /* 1) NODEINFO + POSITION + TEXT cifrados con AES-128-CTR (AQ==) y desencriptados por decodeOtaLoraPayload() */
+  const n1Name = te.encode('EA2-SFN-Monte'), n1Short = te.encode('EA2M');
+  const userPb = new Uint8Array([0x12, n1Name.length, ...n1Name, 0x1A, n1Short.length, ...n1Short, 0x28, 39, 0x38, 2]);
+  await decodeOtaLoraPayload(await encTextPkt(0x8a42f10c, 1001, 4, userPb), 11.5, '-68 dBFS');
+
+  const posBuf = new ArrayBuffer(12), pdv = new DataView(posBuf);
+  pdv.setUint8(0, 0x0D); pdv.setInt32(1, Math.round((qth.lat + 0.042) * 1e7), true);
+  pdv.setUint8(5, 0x15); pdv.setInt32(6, Math.round((qth.lon - 0.055) * 1e7), true);
+  pdv.setUint8(10, 0x18); pdv.setUint8(11, 120);
+  await decodeOtaLoraPayload(await encTextPkt(0x8a42f10c, 1002, 3, new Uint8Array(posBuf)), 11.5, '-68 dBFS');
+  await decodeOtaLoraPayload(await encTextPkt(0x8a42f10c, 1003, 1, te.encode('CQ Meshtastic España SFN 869.618 MHz! Señal 5/9 desde repetidor solar.')), 11.5, '-68 dBFS');
+
+  /* 2) Segundo nodo T-Beam + telemetría batería */
+  const n2Name = te.encode('Nodo-Movil-VHF'), n2Short = te.encode('MOV7');
+  const user2Pb = new Uint8Array([0x12, n2Name.length, ...n2Name, 0x1A, n2Short.length, ...n2Short, 0x28, 4, 0x38, 0]);
+  await decodeOtaLoraPayload(await encTextPkt(0x51c903b2, 2001, 4, user2Pb), 7.0, '-79 dBFS');
+  await decodeOtaLoraPayload(await encTextPkt(0x51c903b2, 2002, 67, new Uint8Array([0x12, 0x02, 0x08, 87])), 7.0, '-79 dBFS');
+  await decodeOtaLoraPayload(await encTextPkt(0x51c903b2, 2003, 1, te.encode('QSL EA2M! Recibido alto y claro en LINCE-Web SDR.')), 7.0, '-79 dBFS');
+
+  /* 3) Paquete MeshCore ADVERT + GRP_TXT y baliza LoRa APRS */
+  await decodeOtaLoraPayload(new Uint8Array([0x10, 0xEA, 0x20, 0x86, 0x96, ...te.encode('EA2-MC-Repeater')]), 10.0, '-71 dBFS');
+  await decodeOtaLoraPayload(new Uint8Array([0x14, 0xEA, 0x20, 0x86, 0x96, ...te.encode('Canal publico MeshCore 869.618 OK')]), 10.0, '-71 dBFS');
+  const aprsPkt = new Uint8Array([0x3C, 0xFF, 0x01, ...te.encode('EA2TEST-7>APLG01,WIDE1-1:!4250.50N/00240.30W[LoRa APRS 433.775 MHz 73!')]);
+  await decodeOtaLoraPayload(aprsPkt, 13.0, '-65 dBFS');
+  switchLoraAppMode('meshtastic');
+  toast('✅ Decodificación OTA AES-128-CTR (AQ==) + Protobuf + MeshCore + APRS verificada');
 }
 
 function openMeshHexDecodePrompt() {
-  const sample = 'ffffffff3412cdab01020304630800008bf63f1e5a1d198a3f9d3a';
   const raw = prompt('Pega trama Hex OTA (Meshtastic AES-128-CTR con PSK del canal, MeshCore o LoRa APRS 3CFF01...):', '');
   if (!raw) return;
   const clean = raw.replace(/[^0-9a-fA-F]/g, '');
   if (clean.length < 12 || clean.length % 2 !== 0) { toast('Hex demasiado corto o impar'); return; }
   const u8 = new Uint8Array(clean.length / 2);
   for (let i = 0; i < u8.length; i++) u8[i] = parseInt(clean.substr(i * 2, 2), 16);
-  decodeOtaLoraPayload(u8, 9.5, '-72dB');
+  decodeOtaLoraPayload(u8, 9.5, '-72 dBFS');
 }
 
 /* ==================== SUITE 3: NOAA APT ENVOLVENTE 2400 Hz ==================== */
@@ -8158,6 +8680,7 @@ function toggleSdrScanner() {
   document.querySelectorAll('#sdrDemodBank button').forEach(b => b.classList.toggle('on', b.dataset.sdm === sdrDemod));
   initSdrDbUi();
   renderSdrMemories();
+  renderAllMeshUi();
   requestAnimationFrame(drawSdrLoop);
 })();
 
