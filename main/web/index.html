@@ -421,6 +421,7 @@ canvas.scope-cv, canvas.af-wf-cv{touch-action:pan-y}
  <button class="act" onclick="switchTab('paneRadio',this)">📻 Operación / Radio</button>
  <button onclick="switchTab('paneCluster',this)">🌍 DX Cluster &amp; Propagación</button>
  <button onclick="switchTab('paneApps',this)">🎙️ Modos Digitales &amp; LINCE</button>
+ <button onclick="switchTab('paneSdr',this)">📡 SDR VHF/UHF (RTL-SDR)</button>
  <button onclick="switchTab('paneSd',this)">💾 Tarjeta SD &amp; Log ADIF</button>
  <button onclick="switchTab('paneTools',this)">🛠️ Toolkit, Doctor, CLI &amp; Ajustes</button>
  <span class="tx-lock-pill" title="Seguridad RF activa: 1C 00 01 (PTT), 1C 01 02 (Tune TX) y DTR/RTS bloqueados en firmware">🛡️ SOLO RX · TX BLOQUEADO</span>
@@ -1345,6 +1346,186 @@ canvas.scope-cv, canvas.af-wf-cv{touch-action:pan-y}
  <!-- =====================================================================
  TAB 4: TARJETA SD SEGURA & LOGBOOK ADIF + TARJETA PNG COMPARTIBLE
  ===================================================================== -->
+ <!-- TAB SDR: CONSOLA SDR++ / SDRANGEL VHF-UHF-SHF-LORA (RTL-SDR V3 · 250 kSPS + rtl_tcp :1234) -->
+ <section id="paneSdr" class="tab-pane">
+ <div class="sdr-stage" style="grid-template-columns:minmax(0,1fr) 335px;gap:9px;align-items:start">
+ <!-- Izquierda: VFO SDR + Panadapter 512-pt Radix-2 FFT + Cascada + Barra de Audio DSP -->
+ <div class="panel" style="padding:9px">
+ <div class="panel-hdr" style="margin-bottom:6px">
+ <span class="panel-title">📡 Consola SDR VHF / UHF / Satélites / LoRa / 3er VFO (RTL-SDR · Solo RX)</span>
+ <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+ <span class="tag" id="lblSdrChip">RTL-SDR: --</span>
+ <span class="tag acc" id="lblSdrTcp" style="cursor:pointer" onclick="copyRtlTcpAddr()" title="Clic para copiar dirección rtl_tcp para SDR++, SDR#, SDRangel o GQRX">rtl_tcp :1234 📋</span>
+ <span class="tag" id="lblSdrRate">0 KB/s</span>
+ </div>
+ </div>
+
+ <!-- VFO grande SDR + pasos + QSY -->
+ <div class="lcd-well" style="margin-bottom:7px;padding:7px 10px">
+ <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+ <div>
+ <span id="sdrVfoReadout" class="vfo-readout" style="font-size:30px">144.800.000</span>
+ <span class="vfo-unit">MHz</span>
+ </div>
+ <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
+ <span class="tag acc" id="badgeSdrDemod">NFM</span>
+ <span class="tag" id="badgeSdrBw">BW 12.5 kHz</span>
+ <span class="tag" id="badgeSdrSql">SQL CERRADO</span>
+ <span class="tag ok" id="badgeSdrDb">-90 dBFS</span>
+ </div>
+ </div>
+ <div class="ctrl-row" style="margin-top:6px;gap:5px">
+ <button id="btnSdrRun" class="primary" onclick="toggleSdrWs()">▶ Iniciar SDR</button>
+ <button class="sm" onclick="stepSdr(-sdrStep)">◀</button>
+ <select id="selSdrStep" class="sm" onchange="sdrStep=Number(this.value)">
+ <option value="1000">1 kHz</option>
+ <option value="5000">5 kHz</option>
+ <option value="12500" selected>12.5 kHz</option>
+ <option value="25000">25 kHz</option>
+ <option value="100000">100 kHz</option>
+ <option value="1000000">1 MHz</option>
+ </select>
+ <button class="sm" onclick="stepSdr(sdrStep)">▶</button>
+ <input id="inSdrFreq" class="mono" value="144.800" style="width:98px" onkeydown="if(event.key==='Enter')tuneSdrInput()" title="Frecuencia en MHz (0.5 a 1766 MHz)">
+ <button class="sm primary" onclick="tuneSdrInput()">QSY</button>
+ <button class="sm ok-b" onclick="sdrTrack7300()" title="Sintonizar RTL-SDR en la frecuencia actual de la IC-7300 (3er VFO / Monitor TX)">🎯 3er VFO / Monitor 7300</button>
+ </div>
+ </div>
+
+ <!-- Toolbar Panadapter estilo SDR++ -->
+ <div class="scope-toolbar" style="margin-bottom:5px">
+ <select id="selSdrPal" class="sm" onchange="sdrPal=this.value">
+ <option value="turbo" selected>Paleta: SDR++ Turbo</option>
+ <option value="icom">Icom Classic</option>
+ <option value="viridis">Viridis</option>
+ <option value="amber">Amber Night</option>
+ <option value="thermal">Thermal</option>
+ </select>
+ <button id="btnSdrPeak" class="sm on" onclick="sdrPeakOn=!sdrPeakOn;this.classList.toggle('on',sdrPeakOn)">Peak Hold</button>
+ <span class="slider-grp">
+ <span class="mono" style="font-size:10.5px;color:var(--tx-dim)">Piso:</span>
+ <input type="range" id="slSdrFloor" min="-110" max="-30" value="-85" style="width:62px" oninput="sdrFloor=Number(this.value)">
+ </span>
+ <span class="slider-grp">
+ <span class="mono" style="font-size:10.5px;color:var(--tx-dim)">Rango:</span>
+ <input type="range" id="slSdrRange" min="30" max="100" value="65" style="width:62px" oninput="sdrRange=Number(this.value)">
+ </span>
+ <span class="spacer"></span>
+ <span class="mono" id="txtSdrCursor" style="font-size:10.5px;color:var(--acc)">Cursor: ---.--- MHz</span>
+ </div>
+
+ <!-- Canvas 512-pt Radix-2 FFT + Cascada -->
+ <div class="scope-wrap">
+ <canvas id="cvSdrScope" class="scope-cv" style="height:370px" onclick="onSdrCanvasClick(event)" onmousemove="onSdrCanvasMove(event)" onwheel="onSdrWheel(event)"></canvas>
+ <div class="scope-telem">
+ <span id="txtSdrInfo">FFT 512-pt Hann · 250 kSPS · Clic o rueda para sintonizar</span>
+ <span id="txtSdrMode">Demod: NFM · Bias-T: OFF · HF-DS: OFF</span>
+ </div>
+ </div>
+
+ <!-- Barra de Audio DSP SDR -->
+ <div class="audio-strip">
+ <button id="btnSdrAud" class="sm primary" onclick="toggleSdrAudio()">🔊 Escuchar SDR</button>
+ <div class="vu-track" title="Nivel señal RF en canal"><div id="sdrVuFill" class="vu-fill"></div></div>
+ <span class="slider-grp">
+ <span class="mono" style="font-size:10.5px;color:var(--tx-dim)">Vol:</span>
+ <input type="range" id="slSdrVol" min="0" max="200" value="100" style="width:64px" oninput="sdrVol=Number(this.value)/100">
+ </span>
+ <span class="slider-grp">
+ <span class="mono" style="font-size:10.5px;color:var(--tx-dim)">SQL:</span>
+ <input type="range" id="slSdrSql" min="-100" max="-10" value="-75" style="width:64px" oninput="sdrSqlDb=Number(this.value)">
+ </span>
+ <button id="btnSdrDeemph" class="sm hw on" onclick="sdrDeemph=!sdrDeemph;this.classList.toggle('on',sdrDeemph)" title="De-énfasis 50 µs europeo para FM">50µs</button>
+ <span class="spacer"></span>
+ <span class="mono" style="font-size:10px;color:var(--tx-dim)" id="lblSdrFps">0 fps FFT</span>
+ </div>
+ </div>
+
+ <!-- Derecha: Sidebar estilo SDR++ (Demod, Hardware R820T2, Presets España/Mundo, Consola Actividad) -->
+ <div style="display:flex;flex-direction:column;gap:8px">
+ <div class="panel">
+ <div class="panel-hdr"><span class="panel-title">Demodulador &amp; Hardware RTL-SDR</span></div>
+ <div class="mode-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:7px" id="sdrDemodBank">
+ <button class="hw on" data-sdm="NFM" onclick="setSdrDemod('NFM')">NFM</button>
+ <button class="hw" data-sdm="WFM" onclick="setSdrDemod('WFM')">WFM+RDS</button>
+ <button class="hw" data-sdm="AM" onclick="setSdrDemod('AM')">AM</button>
+ <button class="hw" data-sdm="USB" onclick="setSdrDemod('USB')">USB</button>
+ <button class="hw" data-sdm="LSB" onclick="setSdrDemod('LSB')">LSB</button>
+ <button class="hw" data-sdm="RAW" onclick="setSdrDemod('RAW')">LoRa/RAW</button>
+ </div>
+ <div class="fader-list" style="margin-bottom:7px">
+ <div class="fader-item">
+ <span class="fader-lbl">LNA GAIN</span>
+ <select id="selSdrGain" class="sm" style="grid-column:span 2" onchange="sdrTune({gain:Number(this.value)})">
+ <option value="-1" selected>AGC Automático</option>
+ <option value="0">0.0 dB (Mínimo)</option>
+ <option value="125">12.5 dB</option>
+ <option value="254">25.4 dB</option>
+ <option value="364">36.4 dB</option>
+ <option value="445">44.5 dB</option>
+ <option value="496">49.6 dB (Máximo)</option>
+ </select>
+ </div>
+ <div class="fader-item">
+ <span class="fader-lbl">MUESTREO</span>
+ <select id="selSdrRate" class="sm" style="grid-column:span 2" onchange="sdrRate=Number(this.value);sdrTune({rate:sdrRate})">
+ <option value="225000">225 kSPS (450 KB/s · Ultraseguro)</option>
+ <option value="250000" selected>250 kSPS (500 KB/s · Óptimo)</option>
+ <option value="300000">300 kSPS (600 KB/s · Máx USB 1.1)</option>
+ </select>
+ </div>
+ </div>
+ <div class="ctrl-row" style="gap:5px">
+ <button id="btnSdrBias" class="sm hw" style="flex:1" onclick="toggleSdrBias()" title="Alimentación Bias-T 4.5V por antena (LNA / antena activa)">⚡ Bias-T 4.5V</button>
+ <button id="btnSdrDs" class="sm hw" style="flex:1" onclick="toggleSdrDs()" title="Direct Sampling HF (Q-Branch 0.5–24 MHz)">🌊 HF Direct</button>
+ </div>
+ <div style="margin-top:7px;padding:6px 8px;background:var(--well);border:1px solid var(--bd);border-radius:var(--rad);font-size:10.5px;color:var(--tx-dim)">
+ <b style="color:var(--acc)">Pasarela SDR sin Raspberry Pi:</b> conecta <b>SDR++</b>, <b>SDRangel</b>, <b>SDR#</b> o <b>GQRX</b> por <code>RTL-TCP</code> a <code id="lblRtlHost" class="mono">--:1234</code> (<a href="#" onclick="copyRtlTcpAddr();return false" style="color:var(--ok)">copiar</a>).
+ </div>
+ </div>
+
+ <div class="panel">
+ <div class="panel-hdr"><span class="panel-title">Presets Rápidos · España &amp; Servicios</span></div>
+ <div class="app-cat-title">Radioafición VHF / UHF / Satélites</div>
+ <div class="ctrl-row" style="margin-top:3px;gap:4px">
+ <button class="sm" onclick="sdrPreset(145500000,'NFM',0,'2m Llamada')">2m 145.500</button>
+ <button class="sm" onclick="sdrPreset(433500000,'NFM',0,'70cm Llamada')">70cm 433.500</button>
+ <button class="sm" onclick="sdrPreset(144800000,'NFM',0,'APRS 2m')">📍 APRS 144.8</button>
+ <button class="sm" onclick="sdrPreset(145800000,'NFM',0,'ISS Voz')">🛰️ ISS 145.800</button>
+ <button class="sm" onclick="sdrPreset(145825000,'NFM',0,'ISS Packet')">🛰️ ISS PKT</button>
+ </div>
+ <div class="app-cat-title">LoRa · Meshtastic · MeshCore (España EU868)</div>
+ <div class="ctrl-row" style="margin-top:3px;gap:4px">
+ <button class="sm" onclick="sdrPreset(433775000,'RAW',0,'LoRa APRS 433.775')">📡 LoRa APRS 433.775</button>
+ <button class="sm" onclick="sdrPreset(869525000,'RAW',0,'Meshtastic EU868')">🕸️ Meshtastic 869.525</button>
+ <button class="sm" onclick="sdrPreset(869618000,'RAW',0,'MeshCore EU Narrow')">🕸️ MeshCore 869.618</button>
+ </div>
+ <div class="app-cat-title">Meteo · Aviación · Marítimo · FM+RDS · ISM</div>
+ <div class="ctrl-row" style="margin-top:3px;gap:4px">
+ <button class="sm" onclick="sdrPreset(137100000,'NFM',0,'NOAA-19 APT')">🌦️ NOAA 137.1</button>
+ <button class="sm" onclick="sdrPreset(137620000,'NFM',0,'NOAA-15 APT')">🌦️ NOAA 137.62</button>
+ <button class="sm" onclick="sdrPreset(161975000,'NFM',0,'AIS Barcos')">🚢 AIS 161.975</button>
+ <button class="sm" onclick="sdrPreset(118100000,'AM',0,'Banda Aérea')">✈️ Aérea 118.1</button>
+ <button class="sm" onclick="sdrPreset(131525000,'AM',0,'ACARS')">✈️ ACARS 131.525</button>
+ <button class="sm" onclick="sdrPreset(156800000,'NFM',0,'Marina Ch16')">⚓ Ch16 156.8</button>
+ <button class="sm" onclick="sdrPreset(403000000,'NFM',0,'Radiosondas')">🎈 Sonda 403</button>
+ <button class="sm" onclick="sdrPreset(446006250,'NFM',0,'PMR446 Ch1')">📻 PMR446</button>
+ <button class="sm" onclick="sdrPreset(98000000,'WFM',0,'FM+RDS')">🎵 FM+RDS 98.0</button>
+ <button class="sm" onclick="sdrPreset(433920000,'AM',0,'ISM 433.92')">🏠 ISM 433.92</button>
+ </div>
+ </div>
+
+ <div class="panel">
+ <div class="panel-hdr">
+ <span class="panel-title">Monitor de Actividad / Ráfagas RF</span>
+ <button class="sm" onclick="if($('sdrLogBox'))$('sdrLogBox').textContent=''">Limpiar</button>
+ </div>
+ <div id="sdrLogBox" class="terminal" style="height:115px;font-size:10.5px">Listo. Pulsa ▶ Iniciar SDR para abrir cascada FFT 512-pt y detector de picos/ráfagas LoRa, APRS, AIS y VHF/UHF.</div>
+ </div>
+ </div>
+ </div>
+ </section>
+
  <section id="paneSd" class="tab-pane">
  <div class="split-2">
  <!-- SD Explorer -->
@@ -6443,6 +6624,299 @@ function bootConsole() {
 }
 
 bootConsole();
+
+/* ==================== MÓDULO SDR++ / SDRANGEL PRO (RTL-SDR V3 -> /ws/sdr) ==================== */
+let sdrWs = null, sdrOn = false, sdrAudOn = false, sdrDemod = 'NFM', sdrFreqHz = 144800000, sdrRate = 250000, sdrStep = 12500;
+let sdrBias = false, sdrDs = 0, sdrPal = 'turbo', sdrPeakOn = true, sdrFloor = -85, sdrRange = 65;
+let sdrVol = 1.0, sdrSqlDb = -75, sdrDeemph = true, sdrDeemphY = 0;
+let sdrAudCtx = null, sdrAudNextT = 0, sdrPrevI = 0, sdrPrevQ = 0;
+let sdrFftN = 512, sdrAvg = new Float32Array(512).fill(-90), sdrPeak = new Float32Array(512).fill(-90);
+let sdrHann = new Float32Array(512), sdrFftFrames = 0, sdrLastFpsT = performance.now(), sdrLastBurstT = 0;
+for (let i = 0; i < 512; i++) sdrHann[i] = 0.5 * (1 - Math.cos(2 * Math.PI * i / 511));
+
+const SDR_BW_MAP = { NFM: 12500, WFM: 180000, AM: 10000, USB: 2700, LSB: 2700, RAW: 125000 };
+
+function fmtSdrHz(hz) {
+  const s = String(Math.round(hz)).padStart(9, '0');
+  return `${s.slice(0,3)}.${s.slice(3,6)}.${s.slice(6,9)}`;
+}
+function sdrLog(msg) {
+  const b = $('sdrLogBox'); if (!b) return;
+  const t = new Date().toISOString().slice(11, 19);
+  b.textContent = `[${t}Z] ${msg}\n` + b.textContent.slice(0, 1400);
+}
+function copyRtlTcpAddr() {
+  const addr = `${location.hostname}:1234`;
+  navigator.clipboard?.writeText(addr);
+  toast(`Copiado rtl_tcp: ${addr} (pegar en SDR++ / SDR# / SDRangel)`);
+}
+function setSdrDemod(m) {
+  sdrDemod = m;
+  document.querySelectorAll('#sdrDemodBank button').forEach(b => b.classList.toggle('on', b.dataset.sdm === m));
+  if ($('badgeSdrDemod')) $('badgeSdrDemod').textContent = m;
+  const bw = SDR_BW_MAP[m] || 12500;
+  if ($('badgeSdrBw')) $('badgeSdrBw').textContent = `BW ${(bw/1000).toFixed(1)} kHz`;
+  if ($('txtSdrMode')) $('txtSdrMode').textContent = `Demod: ${sdrDemod} · Bias-T: ${sdrBias?'ON':'OFF'} · HF-DS: ${sdrDs?'ON':'OFF'}`;
+}
+function sdrTune(obj) {
+  api('/api/sdr/tune', obj).then(r => {
+    if (r && r.freq) {
+      sdrFreqHz = r.freq;
+      if ($('inSdrFreq')) $('inSdrFreq').value = (r.freq / 1e6).toFixed(4);
+      if ($('sdrVfoReadout')) $('sdrVfoReadout').textContent = fmtSdrHz(r.freq);
+    }
+    if (r && typeof r.bias_t === 'boolean') { sdrBias = r.bias_t; $('btnSdrBias')?.classList.toggle('warn-on', sdrBias); }
+    if (r && typeof r.ds === 'number') { sdrDs = r.ds; $('btnSdrDs')?.classList.toggle('on', sdrDs > 0); }
+    if ($('txtSdrMode')) $('txtSdrMode').textContent = `Demod: ${sdrDemod} · Bias-T: ${sdrBias?'ON':'OFF'} · HF-DS: ${sdrDs?'ON':'OFF'}`;
+    sdrPeak.fill(-100);
+  });
+}
+function stepSdr(delta) {
+  const nhz = Math.max(500000, Math.min(1766000000, sdrFreqHz + delta));
+  sdrTune({ freq: nhz });
+}
+function tuneSdrInput() {
+  const mhz = parseFloat($('inSdrFreq')?.value || '144.8');
+  if (isFinite(mhz) && mhz >= 0.5 && mhz <= 1766) sdrTune({ freq: Math.round(mhz * 1e6) });
+}
+function sdrPreset(hz, demod, ds, name) {
+  setSdrDemod(demod);
+  sdrTune({ ds: ds, freq: hz });
+  sdrLog(`Preset ${name} -> ${(hz/1e6).toFixed(4)} MHz (${demod})`);
+  toast(`SDR ${name}: ${(hz/1e6).toFixed(4)} MHz (${demod})`);
+}
+function toggleSdrBias() { sdrTune({ bias_t: !sdrBias }); }
+function toggleSdrDs() { sdrTune({ ds: sdrDs ? 0 : 2 }); }
+function sdrTrack7300() {
+  const hz = (st.radio && st.radio.freq) ? st.radio.freq : 7074000;
+  setSdrDemod(hz < 10000000 ? 'LSB' : 'USB');
+  sdrTune({ ds: hz < 24000000 ? 2 : 0, freq: hz });
+  sdrLog(`3er VFO / Monitor TX IC-7300 -> ${(hz/1e6).toFixed(4)} MHz`);
+  toast(`SDR siguiendo IC-7300: ${(hz/1e6).toFixed(4)} MHz`);
+}
+function onSdrCanvasMove(ev) {
+  const cv = $('cvSdrScope'); if (!cv) return;
+  const r = cv.getBoundingClientRect();
+  const rel = ((ev.clientX - r.left) / r.width) - 0.5;
+  const chz = sdrFreqHz + rel * sdrRate;
+  if ($('txtSdrCursor')) $('txtSdrCursor').textContent = `Cursor: ${(chz/1e6).toFixed(4)} MHz`;
+}
+function onSdrCanvasClick(ev) {
+  const cv = $('cvSdrScope'); if (!cv) return;
+  const r = cv.getBoundingClientRect();
+  const rel = ((ev.clientX - r.left) / r.width) - 0.5;
+  const nhz = Math.max(500000, Math.min(1766000000, Math.round((sdrFreqHz + rel * sdrRate) / 500) * 500));
+  sdrTune({ freq: nhz });
+}
+function onSdrWheel(ev) {
+  ev.preventDefault();
+  stepSdr(ev.deltaY < 0 ? sdrStep : -sdrStep);
+}
+function toggleSdrAudio() {
+  sdrAudOn = !sdrAudOn;
+  $('btnSdrAud')?.classList.toggle('on', sdrAudOn);
+  if ($('btnSdrAud')) $('btnSdrAud').textContent = sdrAudOn ? '⏹ Silenciar SDR' : '🔊 Escuchar SDR';
+  if (sdrAudOn && !sdrAudCtx) sdrAudCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+  if (sdrAudCtx && sdrAudCtx.state === 'suspended') sdrAudCtx.resume();
+}
+function toggleSdrWs() {
+  if (sdrOn) {
+    sdrOn = false;
+    try { sdrWs?.close(); } catch(e) {}
+    sdrWs = null;
+    if ($('btnSdrRun')) { $('btnSdrRun').textContent = '▶ Iniciar SDR'; $('btnSdrRun').classList.remove('on'); }
+    return;
+  }
+  sdrOn = true;
+  if ($('btnSdrRun')) { $('btnSdrRun').textContent = '⏹ Parar SDR'; $('btnSdrRun').classList.add('on'); }
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  sdrWs = new WebSocket(`${proto}://${location.host}/ws/sdr`);
+  sdrWs.binaryType = 'arraybuffer';
+  sdrWs.onopen = () => { try { sdrWs.send('hi'); } catch(e) {} sdrLog('Stream /ws/sdr conectado (250 kSPS)'); };
+  sdrWs.onmessage = (ev) => {
+    if (!(ev.data instanceof ArrayBuffer)) return;
+    processSdrIq(new Uint8Array(ev.data));
+  };
+  sdrWs.onclose = () => { if (sdrOn) setTimeout(() => { if (sdrOn) toggleSdrWs(); }, 1000); };
+}
+
+/* FFT Radix-2 Cooley-Tukey in-place de 512 puntos */
+function fft512(re, im) {
+  const n = 512;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = -2 * Math.PI / len, wlenR = Math.cos(ang), wlenI = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let wR = 1, wI = 0;
+      for (let j = 0; j < len / 2; j++) {
+        const uR = re[i + j], uI = im[i + j];
+        const vR = re[i + j + len / 2] * wR - im[i + j + len / 2] * wI;
+        const vI = re[i + j + len / 2] * wI + im[i + j + len / 2] * wR;
+        re[i + j] = uR + vR; im[i + j] = uI + vI;
+        re[i + j + len / 2] = uR - vR; im[i + j + len / 2] = uI - vI;
+        const nR = wR * wlenR - wI * wlenI;
+        wI = wR * wlenI + wI * wlenR; wR = nR;
+      }
+    }
+  }
+}
+
+function sdrColor(v) {
+  const t = Math.max(0, Math.min(1, v));
+  if (sdrPal === 'icom') return `rgb(${(t*70)|0},${(t*210)|0},${(60 + t*195)|0})`;
+  if (sdrPal === 'amber') return `rgb(${(t*255)|0},${(t*175)|0},${(t*35)|0})`;
+  if (sdrPal === 'thermal') return `rgb(${Math.min(255,t*380)|0},${Math.max(0,(t-0.35)*340)|0},${Math.max(0,(t-0.7)*500)|0})`;
+  if (sdrPal === 'viridis') return `rgb(${(68+t*185)|0},${(1+t*230)|0},${(84+Math.sin(t*3.14)*130)|0})`;
+  /* SDR++ Turbo */
+  return `rgb(${Math.min(255,Math.max(0,(t-0.4)*420))|0},${Math.min(255,Math.sin(t*3.14)*255)|0},${Math.min(255,Math.max(0,(0.65-t)*390))|0})`;
+}
+
+const sdrRe = new Float32Array(512), sdrIm = new Float32Array(512);
+function processSdrIq(u8) {
+  if (u8.length < 1024) return;
+  const cv = $('cvSdrScope'); if (!cv) return;
+  const w = cv.clientWidth || 700, h = cv.clientHeight || 370;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const ctx = cv.getContext('2d');
+  const specH = Math.round(h * 0.44), wfY = specH + 16, wfH = h - wfY;
+
+  /* 1. 512-pt Radix-2 FFT con ventana Hann + DC removal */
+  let meanI = 0, meanQ = 0;
+  for (let n = 0; n < 512; n++) { meanI += u8[n*2]; meanQ += u8[n*2+1]; }
+  meanI /= 512; meanQ /= 512;
+  for (let n = 0; n < 512; n++) {
+    sdrRe[n] = ((u8[n*2] - meanI) / 128) * sdrHann[n];
+    sdrIm[n] = ((u8[n*2+1] - meanQ) / 128) * sdrHann[n];
+  }
+  fft512(sdrRe, sdrIm);
+
+  let chanMaxDb = -110, peakBin = 256;
+  const bwBins = Math.max(2, Math.round(((SDR_BW_MAP[sdrDemod] || 12500) / sdrRate) * 512));
+  for (let k = 0; k < 512; k++) {
+    const idx = (k + 256) & 511; /* FFT shift: DC en el centro */
+    const mag = Math.sqrt(sdrRe[idx]*sdrRe[idx] + sdrIm[idx]*sdrIm[idx]) / 256;
+    const db = 20 * Math.log10(mag + 1e-6);
+    sdrAvg[k] = sdrAvg[k] * 0.65 + db * 0.35;
+    if (sdrAvg[k] > sdrPeak[k]) sdrPeak[k] = sdrAvg[k];
+    else sdrPeak[k] -= 0.15;
+    if (Math.abs(k - 256) <= bwBins / 2 && sdrAvg[k] > chanMaxDb) { chanMaxDb = sdrAvg[k]; peakBin = k; }
+  }
+
+  /* 2. Dibujar Panadapter + cuadrícula dB + filtro de canal + Peak Hold */
+  ctx.fillStyle = '#040914'; ctx.fillRect(0, 0, w, wfY);
+  ctx.strokeStyle = 'rgba(70,100,140,.22)'; ctx.lineWidth = 1;
+  for (let g = 1; g <= 4; g++) {
+    const gy = Math.round((g / 5) * specH);
+    ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
+  }
+  /* Sombreado del ancho de banda del filtro seleccionado */
+  const bwPx = Math.max(4, (bwBins / 512) * w);
+  ctx.fillStyle = 'rgba(36,182,255,.16)';
+  ctx.fillRect(w/2 - bwPx/2, 0, bwPx, specH);
+
+  /* Peak Hold */
+  if (sdrPeakOn) {
+    ctx.strokeStyle = 'rgba(255,176,36,.55)'; ctx.lineWidth = 1; ctx.beginPath();
+    for (let k = 0; k < 512; k++) {
+      const px = (k / 511) * w, norm = Math.max(0, Math.min(1, (sdrPeak[k] - sdrFloor) / sdrRange));
+      const py = specH - 4 - norm * (specH - 10);
+      if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+  /* Trazo principal + relleno degradado */
+  const grad = ctx.createLinearGradient(0, 0, 0, specH);
+  grad.addColorStop(0, 'rgba(56,189,248,.48)'); grad.addColorStop(1, 'rgba(56,189,248,.02)');
+  ctx.beginPath();
+  for (let k = 0; k < 512; k++) {
+    const px = (k / 511) * w, norm = Math.max(0, Math.min(1, (sdrAvg[k] - sdrFloor) / sdrRange));
+    const py = specH - 4 - norm * (specH - 10);
+    if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.lineTo(w, specH); ctx.lineTo(0, specH); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
+
+  /* Eje de frecuencias en MHz */
+  ctx.fillStyle = '#0a1220'; ctx.fillRect(0, specH, w, 16);
+  ctx.fillStyle = '#8da3bd'; ctx.font = '10px monospace'; ctx.textAlign = 'center';
+  for (let m = 0; m <= 4; m++) {
+    const fx = (m / 4) * w, fhz = sdrFreqHz + ((m / 4) - 0.5) * sdrRate;
+    ctx.fillText((fhz / 1e6).toFixed(3), Math.max(28, Math.min(w - 28, fx)), specH + 12);
+  }
+  ctx.strokeStyle = 'rgba(255,92,108,.85)'; ctx.beginPath(); ctx.moveTo(w/2, 0); ctx.lineTo(w/2, h); ctx.stroke();
+
+  /* 3. Cascada 2px/frame */
+  ctx.drawImage(cv, 0, wfY, w, wfH - 2, 0, wfY + 2, w, wfH - 2);
+  for (let k = 0; k < 512; k++) {
+    const norm = (sdrAvg[k] - sdrFloor) / sdrRange;
+    ctx.fillStyle = sdrColor(norm);
+    ctx.fillRect((k / 512) * w, wfY, Math.ceil(w / 512) + 1, 2);
+  }
+
+  /* 4. S-Meter, Squelch y Detector de ráfagas RF */
+  const sqlOpen = (chanMaxDb >= sdrSqlDb);
+  if ($('badgeSdrDb')) $('badgeSdrDb').textContent = `${chanMaxDb.toFixed(0)} dBFS`;
+  if ($('badgeSdrSql')) {
+    $('badgeSdrSql').textContent = sqlOpen ? 'SQL ABIERTO' : 'SQL CERRADO';
+    $('badgeSdrSql').className = 'tag ' + (sqlOpen ? 'ok' : '');
+  }
+  if ($('sdrVuFill')) $('sdrVuFill').style.width = `${Math.max(0, Math.min(100, ((chanMaxDb + 100) / 80) * 100))}%`;
+  const nowMs = performance.now();
+  if (sqlOpen && chanMaxDb > sdrSqlDb + 12 && nowMs - sdrLastBurstT > 1800) {
+    sdrLastBurstT = nowMs;
+    const bhz = sdrFreqHz + ((peakBin - 256) / 512) * sdrRate;
+    sdrLog(`Señal/Ráfaga ${sdrDemod} en ${(bhz/1e6).toFixed(4)} MHz (${chanMaxDb.toFixed(1)} dBFS)`);
+  }
+  sdrFftFrames++;
+  if (nowMs - sdrLastFpsT >= 1000) {
+    if ($('lblSdrFps')) $('lblSdrFps').textContent = `${sdrFftFrames} fps FFT`;
+    sdrFftFrames = 0; sdrLastFpsT = nowMs;
+  }
+
+  /* 5. Demodulador WebAudio DSP con Squelch y De-énfasis 50µs */
+  if (sdrAudOn && sdrAudCtx && sqlOpen) {
+    const dec = 16, outN = Math.floor(512 / dec);
+    const buf = sdrAudCtx.createBuffer(1, outN, 16000);
+    const ch = buf.getChannelData(0);
+    for (let n = 0; n < outN; n++) {
+      let accI = 0, accQ = 0;
+      for (let d = 0; d < dec; d++) {
+        const idx = (n * dec + d) * 2;
+        accI += (u8[idx] - meanI) / 128;
+        accQ += (u8[idx+1] - meanQ) / 128;
+      }
+      const i = accI / dec, q = accQ / dec;
+      let y = 0;
+      if (sdrDemod === 'AM') y = (Math.hypot(i, q) - 0.15) * 2.2;
+      else if (sdrDemod === 'USB' || sdrDemod === 'LSB') y = i * 2.5;
+      else {
+        y = Math.atan2(q * sdrPrevI - i * sdrPrevQ, i * sdrPrevI + q * sdrPrevQ) * 0.45;
+        if (sdrDeemph) { sdrDeemphY = sdrDeemphY * 0.65 + y * 0.35; y = sdrDeemphY; }
+      }
+      sdrPrevI = i; sdrPrevQ = q;
+      ch[n] = Math.max(-0.95, Math.min(0.95, y * sdrVol));
+    }
+    const src = sdrAudCtx.createBufferSource(); src.buffer = buf; src.connect(sdrAudCtx.destination);
+    const now = sdrAudCtx.currentTime; if (sdrAudNextT < now) sdrAudNextT = now + 0.02;
+    src.start(sdrAudNextT); sdrAudNextT += buf.duration;
+  }
+}
+setInterval(() => {
+  if ($('lblRtlHost')) $('lblRtlHost').textContent = `${location.hostname}:1234`;
+  const sd = st && st.sdr;
+  if (!sd) return;
+  if ($('lblSdrChip')) {
+    $('lblSdrChip').textContent = sd.conn ? `RTL-SDR OK (${sd.r820t?'R820T2':'RTL'})` : 'RTL-SDR: Desconectado';
+    $('lblSdrChip').className = 'tag ' + (sd.conn ? 'ok' : '');
+  }
+  if ($('lblSdrRate')) $('lblSdrRate').textContent = `${sd.kbps || 0} KB/s`;
+  if ($('lblSdrTcp')) $('lblSdrTcp').textContent = sd.tcp_cli ? 'rtl_tcp :1234 (ACTIVO) 📋' : 'rtl_tcp :1234 📋';
+}, 1500);
 </script>
 <div class="mob-thumbbar" aria-label="Control rápido móvil">
  <button onclick="stepFreq(-tuneStep)" title="Bajar frecuencia">◀ Paso</button>

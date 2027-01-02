@@ -13,6 +13,7 @@
 #include "link_audio.h"
 #include "link_net.h"
 #include "link_eth.h"
+#include "link_rtlsdr.h"
 #include "link_remote.h"
 #include "link_cluster.h"
 #include "link_hid.h"
@@ -151,6 +152,66 @@ static void on_audio_rx_frame(const uint8_t *pkt, size_t len)
     if (!s_httpd || !pkt || len != sizeof(s_aud_ws_pkt) || aud_ws_count() == 0 || s_aud_ws_busy) return;
     memcpy(s_aud_ws_pkt, pkt, len);
     queue_both(aud_ws_send_work, &s_aud_ws_busy);
+}
+
+/* WebSocket dedicado /ws/sdr (I/Q 8-bit 1024 B del RTL-SDR V3 para LINCE-Web) */
+static httpd_handle_t s_sdr_ws_hd = NULL;
+static int            s_sdr_ws_fd = -1;
+static uint8_t        s_sdr_ws_pkt[1024];
+static volatile bool  s_sdr_ws_busy = false;
+static uint8_t        s_sdr_ws_err  = 0;
+
+static void sdr_ws_send_work(void *arg)
+{
+    (void)arg;
+    if (!s_sdr_ws_hd || s_sdr_ws_fd < 0) { s_sdr_ws_busy = false; return; }
+    httpd_ws_frame_t pkt = {
+        .final   = true,
+        .type    = HTTPD_WS_TYPE_BINARY,
+        .payload = s_sdr_ws_pkt,
+        .len     = sizeof(s_sdr_ws_pkt),
+    };
+    if (httpd_ws_get_fd_info(s_sdr_ws_hd, s_sdr_ws_fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
+        if (++s_sdr_ws_err > 8) { s_sdr_ws_fd = -1; s_sdr_ws_err = 0; link_rtlsdr_set_ws_clients(0); }
+    } else if (httpd_ws_send_frame_async(s_sdr_ws_hd, s_sdr_ws_fd, &pkt) == ESP_OK) {
+        s_sdr_ws_err = 0;
+    } else if (++s_sdr_ws_err > 5) {
+        s_sdr_ws_fd = -1; s_sdr_ws_err = 0; link_rtlsdr_set_ws_clients(0);
+    }
+    s_sdr_ws_busy = false;
+}
+
+static void on_sdr_iq_frame(const uint8_t *iq, size_t len)
+{
+    if (!s_sdr_ws_hd || s_sdr_ws_fd < 0 || !iq || len > sizeof(s_sdr_ws_pkt) || s_sdr_ws_busy) return;
+    memcpy(s_sdr_ws_pkt, iq, len);
+    s_sdr_ws_busy = true;
+    if (httpd_queue_work(s_sdr_ws_hd, sdr_ws_send_work, NULL) != ESP_OK) s_sdr_ws_busy = false;
+}
+
+static esp_err_t h_ws_sdr(httpd_req_t *req)
+{
+    if (req->method == HTTP_GET) {
+        s_sdr_ws_hd = req->handle;
+        s_sdr_ws_fd = httpd_req_to_sockfd(req);
+        s_sdr_ws_err = 0;
+        link_rtlsdr_set_ws_clients(1);
+        return ESP_OK;
+    }
+    httpd_ws_frame_t f = { .type = HTTPD_WS_TYPE_TEXT };
+    if (httpd_ws_recv_frame(req, &f, 0) != ESP_OK) return ESP_FAIL;
+    if (f.type == HTTPD_WS_TYPE_CLOSE) {
+        s_sdr_ws_fd = -1; link_rtlsdr_set_ws_clients(0);
+        return ESP_OK;
+    }
+    if (f.len > 0 && f.len < 64) {
+        uint8_t tmp[64]; f.payload = tmp;
+        httpd_ws_recv_frame(req, &f, f.len);
+        s_sdr_ws_hd = req->handle;
+        s_sdr_ws_fd = httpd_req_to_sockfd(req);
+        link_rtlsdr_set_ws_clients(1);
+    }
+    return ESP_OK;
 }
 
 static void ws_add_fd(httpd_handle_t hd, int fd)
@@ -753,6 +814,22 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddNumberToObject(rm, "rigctld_cmds", rmst.rigctld_cmds);
     cJSON_AddNumberToObject(rm, "civ_tcp_frames", rmst.civ_tcp_frames);
     cJSON_AddNumberToObject(rm, "icom_lan_pkts", rmst.icom_lan_pkts);
+
+    link_rtlsdr_status_t sdrst;
+    link_rtlsdr_get_status(&sdrst);
+    cJSON *sd = cJSON_AddObjectToObject(r, "sdr");
+    cJSON_AddBoolToObject(sd, "conn", sdrst.connected);
+    cJSON_AddBoolToObject(sd, "stream", sdrst.streaming);
+    cJSON_AddBoolToObject(sd, "r820t", sdrst.tuner_r820t);
+    cJSON_AddBoolToObject(sd, "bias_t", sdrst.bias_t);
+    cJSON_AddNumberToObject(sd, "ds", sdrst.direct_sampling);
+    cJSON_AddNumberToObject(sd, "freq", sdrst.freq_hz);
+    cJSON_AddNumberToObject(sd, "rate", sdrst.sample_rate);
+    cJSON_AddNumberToObject(sd, "gain", sdrst.gain_tenth_db);
+    cJSON_AddNumberToObject(sd, "kbps", sdrst.rx_kbps);
+    cJSON_AddNumberToObject(sd, "drops", sdrst.drops);
+    cJSON_AddBoolToObject(sd, "tcp_cli", sdrst.tcp_client);
+    cJSON_AddNumberToObject(sd, "tcp_port", LINK_RTL_TCP_PORT);
 
     return send_json_obj(req, r);
 }
@@ -1833,6 +1910,30 @@ static esp_err_t h_tx_ptt(httpd_req_t *req)
     return send_json_obj(req, res);
 }
 
+static esp_err_t h_sdr_tune(httpd_req_t *req)
+{
+    if (!check_auth(req)) return ESP_OK;
+    cJSON *j = read_json_body(req);
+    cJSON *res = cJSON_CreateObject();
+    bool ok = false;
+    if (j) {
+        const cJSON *v;
+        if ((v = cJSON_GetObjectItem(j, "ds")) && cJSON_IsNumber(v)) { link_rtlsdr_set_direct_sampling((uint8_t)v->valueint); ok = true; }
+        if ((v = cJSON_GetObjectItem(j, "rate")) && cJSON_IsNumber(v)) { link_rtlsdr_set_sample_rate((uint32_t)v->valuedouble); ok = true; }
+        if ((v = cJSON_GetObjectItem(j, "freq")) && cJSON_IsNumber(v)) { ok = (link_rtlsdr_set_freq((uint32_t)v->valuedouble) == ESP_OK); }
+        if ((v = cJSON_GetObjectItem(j, "gain")) && cJSON_IsNumber(v)) { link_rtlsdr_set_gain((int32_t)v->valueint); ok = true; }
+        if ((v = cJSON_GetObjectItem(j, "bias_t")) && cJSON_IsBool(v)) { link_rtlsdr_set_bias_t(cJSON_IsTrue(v)); ok = true; }
+        cJSON_Delete(j);
+    }
+    link_rtlsdr_status_t st; link_rtlsdr_get_status(&st);
+    cJSON_AddBoolToObject(res, "ok", ok);
+    cJSON_AddNumberToObject(res, "freq", st.freq_hz);
+    cJSON_AddNumberToObject(res, "rate", st.sample_rate);
+    cJSON_AddBoolToObject(res, "bias_t", st.bias_t);
+    cJSON_AddNumberToObject(res, "ds", st.direct_sampling);
+    return send_json_obj(req, res);
+}
+
 /* ---- GET /api/wifi/scan, GET /api/wifi/saved, POST /api/wifi/config ---- */
 static esp_err_t h_wifi_scan(httpd_req_t *req)
 {
@@ -2197,12 +2298,15 @@ esp_err_t link_web_init(void)
         { "/api/ota",              HTTP_POST, h_ota,              NULL, false, false, NULL },
         { "/api/radio/mem",        HTTP_GET,  h_radio_mem,        NULL, false, false, NULL },
         { "/api/radio/mem",        HTTP_POST, h_radio_mem,        NULL, false, false, NULL },
+        { "/api/sdr/tune",         HTTP_POST, h_sdr_tune,         NULL, false, false, NULL },
         { "/ws",                   HTTP_GET,  h_ws,               NULL, true,  false, NULL },
         { "/ws/audio",             HTTP_GET,  h_ws_audio,         NULL, true,  false, NULL },
+        { "/ws/sdr",               HTTP_GET,  h_ws_sdr,           NULL, true,  false, NULL },
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         httpd_register_uri_handler(s_httpd, &uris[i]);
     }
+    link_rtlsdr_set_ws_callback(on_sdr_iq_frame);
 
     s_uris = uris;
     s_uris_n = sizeof(uris) / sizeof(uris[0]);
