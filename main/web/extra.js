@@ -11,8 +11,8 @@ const tr = s => EN ? (T[s] || s) : s;
 
 /* ---------- pestaña nueva ---------- */
 const nav = document.querySelector('.navtabs'), pill = nav.querySelector('.tx-lock-pill');
-nav.insertBefore(el(`<button onclick="switchTab('panePlaca',this);xPlaca()">⚙️ Placa y Memorias</button>`), pill);
-nav.insertBefore(el(`<button onclick="location.href='/panel'">🖥️ Pantalla 7300</button>`), nav.firstElementChild.nextSibling);
+nav.insertBefore(el(`<button onclick="switchTab('panePlaca',this);xPlaca()">Placa y memorias</button>`), pill);
+nav.insertBefore(el(`<button onclick="location.href='/panel'">Pantalla 7300</button>`), nav.firstElementChild.nextSibling);
 nav.insertBefore(el(`<button onclick="xIdioma()" title="Español / English">${EN ? 'ES' : 'EN'}</button>`), pill);
 document.querySelector('main.workspace').append(el(`<section id="panePlaca" class="tab-pane"><div class="split-eq">
 <div style="display:flex;flex-direction:column;gap:10px">
@@ -38,10 +38,10 @@ document.querySelector('main.workspace').append(el(`<section id="panePlaca" clas
   <div class="cfg-row"><span>Indicativos o prefijos:</span><input id="xAvL" class="mono" placeholder="3Y, VP8, K1ABC" style="flex:1"></div>
   <div class="cfg-row"><span>Bandas:</span><input id="xAvB" class="mono" placeholder="20m, 10m" style="flex:1"></div><div id="xAvO" style="font-size:12px"></div></div>
 </div></div></section>`));
-document.querySelector('#paneSd .split-2')?.after(el(`<div class="panel" style="margin-top:10px"><div class="panel-hdr"><span class="panel-title">Repasar el log y concursos</span></div>
+document.querySelector('#paneSd .split-2')?.after(el(`<div class="panel" style="margin-top:10px"><div class="panel-hdr"><span class="panel-title">Repasar el cuaderno y concursos</span></div>
 <div class="cfg-row"><input id="xLgQ" placeholder="Indicativo, locator o nota" style="width:170px"><input id="xLgD" type="date"><input id="xLgH" type="date"><input id="xLgB" placeholder="Banda" style="width:70px"><input id="xLgM" placeholder="Modo" style="width:70px"><button class="sm primary" onclick="xLogBusca()">Buscar</button><button class="sm" onclick="xLogDup()">Repetidos</button></div>
 <div class="cfg-row"><button class="sm" onclick="xLogAdi()">Guardar ADIF</button><button class="sm" onclick="xLogCsv()">Guardar CSV</button><span>Concurso:</span><input id="xCbN" class="mono" placeholder="CQ-WPX-SSB" style="width:120px"><span>Serie:</span><input id="xCbS" type="number" min="1" value="1" style="width:70px"><button class="sm" onclick="xCabrillo()">Guardar Cabrillo</button></div>
-<div style="font-size:11px;color:var(--tx-dim)">Carga antes un log. Los cambios van al archivo que guardes, no a la tarjeta de la radio.</div>
+<div style="font-size:11px;color:var(--tx-dim)">Carga antes el cuaderno. Los cambios van al archivo que guardes, no a la SD de la radio.</div>
 <div class="table-box" style="max-height:340px"><table><thead><tr><th>Fecha</th><th>Hora</th><th>Indicativo</th><th>Banda</th><th>Modo</th><th>RST</th><th>Nota</th><th></th></tr></thead><tbody id="xLgT"></tbody></table></div><div id="xLgN" style="font-size:12px"></div></div>`));
 
 /* ---------- placa ---------- */
@@ -66,7 +66,7 @@ window.xRepone = async i => {
 };
 const CLASE = { 1: 'audio', 2: 'serie', 3: 'teclado o ratón', 8: 'disco', 9: 'hub', 10: 'serie', 14: 'vídeo', 224: 'inalámbrico', 255: 'propio del fabricante' };
 window.xUsb = async () => {
-  const j = await apiGet('/api/usb'), d = j && j.dev; if (!d) { $('xUsbO').textContent = 'Inicia sesión para verlo.'; return; }
+  const r = await fetch('/api/usb', { headers: authToken ? { 'X-Lince-Token': authToken } : {} }).catch(() => null), j = r && r.ok ? await r.json().catch(() => null) : null, d = j && j.dev; if (!d) { $('xUsbO').textContent = 'Inicia sesión para verlo.'; return; }
   const h = n => (+n || 0).toString(16).padStart(4, '0').toUpperCase();
   $('xUsbO').innerHTML = d.length ? d.map(x => `<div style="margin:5px 0 5px ${(+x.depth || 0) * 16}px"><b class="mono">${h(x.vid)}:${h(x.pid)}</b> ${x.hub ? `hub de ${+x.nports || '?'} bocas` : ''} · ${+x.ma || 0} mA${x.self ? ' · con su fuente' : ''}<br>${(x.intf || []).map(k => `<span class="tag ${k.drv ? 'ok' : ''}">${esc(CLASE[k.class] || 'clase ' + k.class)}: ${esc(k.drv || 'sin controlador')}</span>`).join(' ')}</div>`).join('') : 'No hay nada conectado.';
 };
@@ -117,7 +117,7 @@ function pita() { try { ac = ac || new AudioContext(); [880, 1320].forEach((f, i
 setInterval(async () => {
   const pre = (av.l || '').toUpperCase().split(/[\s,;]+/).filter(Boolean), ban = (av.b || '').toLowerCase().split(/[\s,;]+/).filter(Boolean); if (!pre.length && !av.n) { vistos = null; return; }
   let L; try { L = await fetch('/api/cluster/spots').then(r => r.json()); } catch (e) { return; } if (!Array.isArray(L)) return; const ini = !vistos; vistos = vistos || new Map(); const ya = Date.now(); for (const [k, t] of vistos) if (ya - t > 18e5) vistos.delete(k);
-  for (const s of L) { const dx = String(s.dx || '').toUpperCase(), b = String(s.b || '').toLowerCase(), k = dx + b; if (!dx || vistos.has(k)) continue; if (ban.length && !ban.includes(b)) continue; if (!(pre.some(p => dx.startsWith(p)) || av.n && workedCalls.size && !workedCalls.has(dx))) continue; vistos.set(k, ya); if (ini) continue; const t = `${dx} · ${(s.f / 1e6).toFixed(4)} MHz ${s.m || ''}`; toast('📣 ' + t); const d = document.createElement('div'); d.textContent = `${new Date().toISOString().slice(11, 16)}Z ${t}`; $('xAvO').prepend(d); while ($('xAvO').children.length > 8) $('xAvO').lastChild.remove(); if (av.s) pita(); } }, 15000);
+  for (const s of L) { const dx = String(s.dx || '').toUpperCase(), b = String(s.b || '').toLowerCase(), k = dx + b; if (!dx || vistos.has(k)) continue; if (ban.length && !ban.includes(b)) continue; if (!(pre.some(p => dx.startsWith(p)) || av.n && workedCalls.size && !workedCalls.has(dx))) continue; vistos.set(k, ya); if (ini) continue; const t = `${dx} · ${(s.f / 1e6).toFixed(4)} MHz ${s.m || ''}`; toast('' + t); const d = document.createElement('div'); d.textContent = `${new Date().toISOString().slice(11, 16)}Z ${t}`; $('xAvO').prepend(d); while ($('xAvO').children.length > 8) $('xAvO').lastChild.remove(); if (av.s) pita(); } }, 15000);
 
 /* ---------- log ---------- */
 let crudo = [], ult = []; const viejo = parseAdifText;
@@ -128,10 +128,10 @@ window.xLogBusca = () => { const v = i => $(i).value.trim().toUpperCase(), q = v
 window.xLogDup = () => { const g = new Map(); for (const o of crudo) { const k = [o.CALL.toUpperCase(), (o.BAND || '').toLowerCase(), o.SUBMODE || o.MODE, o.QSO_DATE].join('|'); g.set(k, [...(g.get(k) || []), o]); } const L = [...g.values()].filter(x => x.length > 1).flat(); pintaLog(L); if (!L.length) toast('No hay repetidos el mismo día, en la misma banda y modo'); };
 window.xLogEd = i => { const o = crudo[i]; for (const [k, t] of [['CALL', 'Indicativo'], ['QSO_DATE', 'Fecha (AAAAMMDD)'], ['TIME_ON', 'Hora UTC (HHMM)'], ['RST_SENT', 'RST dado'], ['RST_RCVD', 'RST recibido'], ['COMMENT', 'Nota']]) { const v = prompt(t + ':', o[k] || ''); if (v === null) break; if (k === 'CALL' && !v.trim()) continue; if (v) o[k] = v; else delete o[k]; } xLogBusca(); };
 window.xLogX = i => { if (confirm(`¿Quitar ${crudo[i].CALL} de la lista?`)) { crudo.splice(i, 1); xLogBusca(); } };
-window.xLogAdi = () => { if (!crudo.length) return toast('Carga antes un log'); baja(`log-${hoy()}.adi`, 'LINCE Web\r\n<ADIF_VER:5>3.1.4 <PROGRAMID:9>LINCE Web <EOH>\r\n' + crudo.map(o => Object.entries(o).map(([k, v]) => `<${k}:${v.length}>${v} `).join('') + '<EOR>').join('\r\n') + '\r\n'); };
-window.xLogCsv = () => { if (!ult.length) return toast('Carga antes un log'); const K = ['QSO_DATE', 'TIME_ON', 'CALL', 'BAND', 'FREQ', 'MODE', 'SUBMODE', 'RST_SENT', 'RST_RCVD', 'GRIDSQUARE', 'NAME', 'COMMENT'], q = v => `"${String(v || '').replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`; baja(`log-${hoy()}.csv`, '\ufeff' + K.join(';') + '\r\n' + ult.map(o => K.map(k => q(o[k])).join(';')).join('\r\n'), 'text/csv'); };
+window.xLogAdi = () => { if (!crudo.length) return toast('Carga antes el cuaderno'); baja(`log-${hoy()}.adi`, 'LINCE Web\r\n<ADIF_VER:5>3.1.4 <PROGRAMID:9>LINCE Web <EOH>\r\n' + crudo.map(o => Object.entries(o).map(([k, v]) => `<${k}:${v.length}>${v} `).join('') + '<EOR>').join('\r\n') + '\r\n'); };
+window.xLogCsv = () => { if (!ult.length) return toast('Carga antes el cuaderno'); const K = ['QSO_DATE', 'TIME_ON', 'CALL', 'BAND', 'FREQ', 'MODE', 'SUBMODE', 'RST_SENT', 'RST_RCVD', 'GRIDSQUARE', 'NAME', 'COMMENT'], q = v => `"${String(v || '').replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`; baja(`log-${hoy()}.csv`, '\ufeff' + K.join(';') + '\r\n' + ult.map(o => K.map(k => q(o[k])).join(';')).join('\r\n'), 'text/csv'); };
 window.xCabrillo = () => { /* los que se ven, por orden de hora; la serie enviada sigue desde el número puesto */
-  if (!ult.length) return toast('Carga antes un log'); const yo = (ult.find(o => o.STATION_CALLSIGN) || {}).STATION_CALLSIGN || prompt('Tu indicativo:'); if (!yo) return; let n = Math.max(1, +$('xCbS').value || 1); const KH = { '160m': 1800, '80m': 3500, '40m': 7000, '20m': 14000, '15m': 21000, '10m': 28000, '6m': 50 }, L = [...ult].sort((a, b) => ((a.QSO_DATE || '') + (a.TIME_ON || '')).localeCompare((b.QSO_DATE || '') + (b.TIME_ON || '')));
+  if (!ult.length) return toast('Carga antes el cuaderno'); const yo = (ult.find(o => o.STATION_CALLSIGN) || {}).STATION_CALLSIGN || prompt('Tu indicativo:'); if (!yo) return; let n = Math.max(1, +$('xCbS').value || 1); const KH = { '160m': 1800, '80m': 3500, '40m': 7000, '20m': 14000, '15m': 21000, '10m': 28000, '6m': 50 }, L = [...ult].sort((a, b) => ((a.QSO_DATE || '') + (a.TIME_ON || '')).localeCompare((b.QSO_DATE || '') + (b.TIME_ON || '')));
   const f = o => { const m = (o.MODE || '').toUpperCase(), d = o.QSO_DATE || '', k = o.FREQ ? Math.round(o.FREQ * 1000) : KH[(o.BAND || '').toLowerCase()] || 0; return ['QSO:', String(k).padStart(5), m === 'CW' ? 'CW' : ['SSB', 'USB', 'LSB', 'AM'].includes(m) ? 'PH' : m === 'FM' ? 'FM' : m === 'RTTY' ? 'RY' : 'DG', `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`, (o.TIME_ON || '').slice(0, 4), yo.toUpperCase().padEnd(13), (o.RST_SENT || '59').padEnd(3), String(o.STX || o.STX_STRING || n++).padStart(4, '0').padEnd(6), o.CALL.toUpperCase().padEnd(13), (o.RST_RCVD || '59').padEnd(3), String(o.SRX || o.SRX_STRING || '').padEnd(6), '0'].join(' '); };
   const faltan = L.filter(o => !(o.SRX || o.SRX_STRING)).length; baja(`${yo.toLowerCase().replace(/[^a-z0-9]/g, '-')}.log`, ['START-OF-LOG: 3.0', `CONTEST: ${$('xCbN').value.trim().toUpperCase() || 'OTHER'}`, `CALLSIGN: ${yo.toUpperCase()}`, 'CATEGORY-OPERATOR: SINGLE-OP', 'CREATED-BY: LINCE Web', ...L.map(f), 'END-OF-LOG:', ''].join('\r\n')); if (faltan) toast(`Ojo: ${faltan} contactos no traen el intercambio recibido`); };
 
@@ -153,10 +153,12 @@ document.head.append(Object.assign(document.createElement('style'), { textConten
 /* ---------- inglés: se cambian los textos ya puestos y los que vayan saliendo ---------- */
 if (EN) {
   document.documentElement.lang = 'en'; const N = Object.entries(T).filter(([k]) => k.length > 14).sort((a, b) => b[0].length - a[0].length);
-  const pasa = s => { const k = s.trim(); if (k.length < 2) return s; if (T[k]) return s.replace(k, () => T[k]); let r = s; if (k.length > 14) for (const [a, b] of N) if (r.includes(a)) r = r.replace(a, () => b); return r; };
+  const P = [[/· llamada DX$/, '· DX calling'], [/· llamada$/, '· calling'], [/· emergencia en montaña$/, '· mountain emergency'], [/· montaña$/, '· mountains'], [/^(\d+) tramas$/, '$1 frames'], [/^(\d+) frec\.$/, '$1 freq.'], [/^PMR446 Canal /, 'PMR446 Channel '], [/^Cambian en /, 'Change in '], [/^Turno de (\S+) (\d+) de (\S+) s · par/, 'Slot of $1 $2 of $3 s · even'], [/^Turno de (\S+) (\d+) de (\S+) s · impar/, 'Slot of $1 $2 of $3 s · odd'], [/^Hoy: /, 'Today: '], [/Piso ([-\d])/, 'Floor $1'], [/^pública #/, 'public #'], [/Clave pública/, 'Public key'], [/^Sin mensajes en (.*) todavía/, 'No messages in $1 yet'], [/^Paso Corto:/, 'Short path:'], [/Paso Largo:/, 'Long path:'], [/Azimut /g, 'Azimuth '], [/por rama/, 'per leg'], [/^Emisora de FM$/, 'FM station']];
+  const pasa = s => { const k = s.trim(); if (k.length < 2) return s; if (T[k]) return s.replace(k, () => T[k]); let r = s; for (const [a, b] of P) r = r.replace(a, b); if (k.length > 14) for (const [a, b] of N) if (r.includes(a)) r = r.replace(a, () => b); return r; };
   const uno = n => { if (n.nodeType === 3) { const p = n.parentNode; if (p && /^(SCRIPT|STYLE|TEXTAREA|PRE)$/.test(p.nodeName)) return; const v = pasa(n.data); if (v !== n.data) n.data = v; } else if (n.nodeType === 1) { for (const a of ['title', 'placeholder']) { const v = n.getAttribute(a); if (v) { const w = pasa(v); if (w !== v) n.setAttribute(a, w); } } n.childNodes.forEach(uno); } };
   uno(document.body); new MutationObserver(M => M.forEach(m => m.type === 'characterData' ? uno(m.target) : m.addedNodes.forEach(uno))).observe(document.body, { childList: true, subtree: true, characterData: true });
   for (const f of ['confirm', 'prompt']) { const o = window[f].bind(window); window[f] = (m, d) => o(pasa(String(m)), d); }
 }
 pintaMem(); pintaPerf();
+{ const p = localStorage.getItem('lince_tab'); if (p && p !== 'paneRadio' && $(p)) { switchTab(p); if (p === 'panePlaca') xPlaca(); } }
 })();

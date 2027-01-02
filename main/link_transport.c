@@ -86,6 +86,7 @@ typedef struct {
     struct usb_endpoint_descriptor *bulkin;
     uint8_t                       *in_buf;
     volatile bool                  closing;
+    volatile bool para;
 } vcp_dev_t;
 
 static vcp_dev_t *volatile s_vcp = NULL;
@@ -212,7 +213,8 @@ static void vcp_start_in(vcp_dev_t *v);
 static void vcp_in_cb(void *arg, int nbytes)
 {
     vcp_dev_t *v = (vcp_dev_t *)arg;
-    if (!v || v->closing || nbytes < 0) return;
+    if (!v || v->closing) return;
+    if (nbytes < 0) { if (nbytes != -USB_ERR_SHUTDOWN) v->para = true; return; }      /* un error suelto: lo vuelve a poner en marcha vcp_sigue */
 
     uint8_t *data = v->in_buf;
     if (v->type == VCP_FTDI) {
@@ -234,7 +236,19 @@ static void vcp_start_in(vcp_dev_t *v)
 {
     if (!v || v->closing) return;
     usbh_bulk_urb_fill(v->bulkin_urb, v->hport, v->bulkin, v->in_buf, v->bulkin->wMaxPacketSize, 0, vcp_in_cb, v);
-    (void)usbh_submit_urb(v->bulkin_urb);
+    if (usbh_submit_urb(v->bulkin_urb) < 0) v->para = true;
+}
+
+/* Si la lectura se ha parado por un error, se pone otra vez en marcha. Antes habia que desenchufar la radio */
+static void vcp_sigue(void)
+{
+    static int64_t t;
+    vcp_dev_t *v = s_vcp;
+    if (!v || v->closing || !v->para || v->bulkin_urb->hcpriv) return;
+    const int64_t now = esp_timer_get_time();
+    if (now - t < 20000) return;
+    t = now; v->para = false; s_usb.relanza++;
+    vcp_start_in(v);
 }
 
 static int vcp_apply_line_coding(vcp_dev_t *v, uint32_t baud)
@@ -319,6 +333,9 @@ static void vcp_detach(vcp_dev_t *v)
         s_usb.vcp_connected = false;
         s_usb.disconnect_count++;
     }
+    /* quien estuviera mandando acaba antes: usaba esta memoria despues de soltarla */
+    const bool mio = s_tx_mux && xSemaphoreTake(s_tx_mux, pdMS_TO_TICKS(1500)) == pdTRUE;
+    if (mio) xSemaphoreGive(s_tx_mux);
     if (v->out_buf) heap_caps_free(v->out_buf);
     if (v->in_buf)  heap_caps_free(v->in_buf);
     heap_caps_free(v);
@@ -403,10 +420,21 @@ static int io_tx_raw(const uint8_t *data, size_t len)
     }
 }
 
+/* La radio guarda una sola trama a la vez: si otra empieza antes de 13 ms, se pierde una. Con sonido por el bus se reparte todo */
+#define SOUND_GAP_US 13000
+static volatile bool    s_sound = false, s_flujo = false;
+static volatile int64_t s_tx_at = 0;
+void link_civ_set_sound(bool on) { s_sound = on; }
+void link_civ_set_flujo(bool on) { s_flujo = on; }
+int64_t link_civ_last_tx_us(void) { return s_tx_at; }
+
 static int io_tx(void *ctx, const uint8_t *data, size_t len)
 {
     (void)ctx;
     if (!s_tx_mux || xSemaphoreTake(s_tx_mux, pdMS_TO_TICKS(1000)) != pdTRUE) return -1;
+    const bool ptt = len == 8 && data[4] == 0x1C;      /* el PTT no espera nunca */
+    while ((s_sound || s_flujo) && !ptt && esp_timer_get_time() - s_tx_at < SOUND_GAP_US) vTaskDelay(1);
+    s_tx_at = esp_timer_get_time();
     int r = io_tx_raw(data, len);
     xSemaphoreGive(s_tx_mux);
     return r;
@@ -524,6 +552,9 @@ static void io_on_raw_frame(void *ctx, bool is_tx, const uint8_t *frame, int len
         link_scope_feed_civ_frame(frame, len);
         return; /* no inundar el monitor CLI con 150 tramas/s de cascada */
     }
+    if (!is_tx && len >= 10 && frame[2] == LB_ADDR_ESP32 && frame[4] == LB_CMD_BUS) {
+        (void)link_net_handle_bus_frame(frame, len);      /* la radio pregunta mientras se espera otra respuesta: antes se perdia */
+    }
     if (!is_tx && len >= 8) {
         snoop_unsolicited_civ(frame, len);
     }
@@ -561,6 +592,7 @@ static void civ_scope_pump_task(void *arg)
             continue;
         }
 
+        vcp_sigue();
         uint32_t now = (uint32_t)(esp_timer_get_time() / 1000ULL);
         link_scope_status_t ss;
         link_scope_get_status(&ss);
@@ -570,7 +602,8 @@ static void civ_scope_pump_task(void *arg)
             drain_rx_for_scope();
 
             /* 2. Encuesta rápida Freq + S-Meter (histéresis de 4 fallos para evitar falsas desconexiones) */
-            uint32_t fast_int = ss.enabled ? 200u : 90u;
+            const bool son = s_sound && !link_audio_is_tx_armed();      /* cada respuesta de la radio le tapa una trama de sonido */
+            uint32_t fast_int = son ? 3000u : s_flujo ? 500u : ss.enabled ? 200u : 90u;
             if (now - last_fast_ms >= fast_int) {
                 last_fast_ms = now;
                 uint64_t hz = 0;
@@ -605,7 +638,7 @@ static void civ_scope_pump_task(void *arg)
             }
 
             /* 3. Encuesta lenta rotativa (1 grupo DSP + LINCE-BUS PING) */
-            uint32_t slow_int = ss.enabled ? 1200u : 450u;
+            uint32_t slow_int = son ? 30000u : s_flujo ? 3000u : ss.enabled ? 1200u : 450u;
             if (now - last_slow_ms >= slow_int) {
                 last_slow_ms = now;
                 if (s_rad.ok) {
@@ -670,7 +703,7 @@ esp_err_t link_transport_init(void)
     int rc = usbh_initialize(0, ESP_USB_FS0_BASE);
     s_usb.usb_host_ready = (rc == 0);
     ESP_LOGI(TAG, "CherryUSB Host FS0 inicializado (rc=%d)", rc);
-    xTaskCreatePinnedToCore(civ_scope_pump_task, "civ_scope", 4096, NULL, 12, NULL, 1);
+    xTaskCreatePinnedToCore(civ_scope_pump_task, "civ_scope", 5120, NULL, 12, NULL, 1);
     return (rc == 0) ? ESP_OK : ESP_FAIL;
 }
 
@@ -781,6 +814,10 @@ int link_civ_exchange(const uint8_t *tx_frame, int tx_len,
 
         if (flen >= 11 && fr.buf[4] == 0x27 && fr.buf[5] == 0x00) {
             link_scope_feed_civ_frame(fr.buf, flen);
+            continue;
+        }
+        if (flen >= 10 && fr.buf[2] == LB_ADDR_ESP32 && fr.buf[4] == LB_CMD_BUS && dst_expected != LB_ADDR_ESP32) {
+            (void)link_net_handle_bus_frame(fr.buf, flen);
             continue;
         }
         link_print_frame_decoded(false, fr.buf, flen);

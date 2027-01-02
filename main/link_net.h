@@ -51,6 +51,7 @@ void      link_net_get_status(link_net_status_t *out);
 bool      link_net_is_internet_ok(void);
 
 /* Llamado por link_transport cuando llega una trama CI-V 0x94 -> 0xE8 cmd=0x7F ord=0x50..0x56 */
+int       link_net_prueba(const char *url, int *estado, int *ms);
 bool      link_net_handle_bus_frame(const uint8_t *raw_civ, int raw_len);
 
 /* Prueba directa desde API/CLI (verifica DNS + HTTP/HTTPS + Reader) */

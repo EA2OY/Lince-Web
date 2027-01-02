@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * LINCE-Link (ESP32-S3) — Puente de Internet LINCE-BUS (0x50..0x56) en Core 0 + PSRAM.
+ * LINCE-Link (ESP32-S3) â€” Puente de Internet LINCE-BUS (0x50..0x56) en Core 0 + PSRAM.
  *
  * Seguridad y robustez:
- *  - Verifica periódicamente salida real a Internet (TCP 1.1.1.1:53 / DNS) cuando hay WiFi.
+ *  - Verifica periÃ³dicamente salida real a Internet (TCP 1.1.1.1:53 / DNS) cuando hay WiFi.
  *  - Si no hay WiFi o no hay salida a Internet, responde inmediatamente LB_ST_NOENT (0x01).
- *  - Descargas HTTP/HTTPS en PSRAM (hasta 64 KB) en tarea asíncrona para no bloquear CI-V ni 0x27.
+ *  - Descargas HTTP/HTTPS en PSRAM (hasta 64 KB) en tarea asÃ­ncrona para no bloquear CI-V ni 0x27.
  *  - Modo Reader (method=2): convierte HTML a texto limpio ASCII/UTF-8 para el mini-navegador 480x272.
- *  - Hasta 2 sockets TCP/Telnet no bloqueantes simultáneos (Cluster, RBN, servicios de texto).
+ *  - Hasta 2 sockets TCP/Telnet no bloqueantes simultÃ¡neos (Cluster, RBN, servicios de texto).
  */
 #include "link_net.h"
 #include "link_wifi.h"
@@ -30,6 +30,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -49,7 +50,7 @@ static const char *TAG = "LINK_NET";
 static link_net_status_t s_st = { .enabled = true };
 static SemaphoreHandle_t s_net_mux = NULL;
 
-/* Estado de petición HTTP/HTTPS asíncrona (en PSRAM) */
+/* Estado de peticiÃ³n HTTP/HTTPS asÃ­ncrona (en PSRAM) */
 static char     s_http_url[384] = {0};
 static uint8_t  s_http_req_id   = 0;
 static uint8_t  s_http_method   = 0; /* 0=GET, 1=POST, 2=GET_READER */
@@ -217,10 +218,28 @@ static void net_http_worker_task(void *arg)
     }
     s_http_busy = false;
     xSemaphoreGive(s_net_mux);
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
+}
+/* Con s_net_mux cogido. La pila, en PSRAM: con el SDR en marcha no quedaban 6 KB seguidos de la interna, la tarea no nacia y "ocupado" se quedaba puesto para siempre */
+static void http_lanza(void)
+{
+    s_http_busy = true;
+    if (xTaskCreatePinnedToCoreWithCaps(net_http_worker_task, "net_http", 10240, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS) return;
+    s_http_busy = false; s_http_ready = false; s_http_err = true;
+    ESP_LOGW(TAG, "No cabe la tarea que baja la pagina");
+}
+int link_net_prueba(const char *url, int *estado, int *ms)      /* consola: por el mismo camino que la radio */
+{
+    xSemaphoreTake(s_net_mux, portMAX_DELAY);
+    if (s_http_busy) { xSemaphoreGive(s_net_mux); return -100; }
+    strlcpy(s_http_url, url, sizeof s_http_url); s_http_method = 0; s_http_ready = s_http_err = false; http_lanza();
+    xSemaphoreGive(s_net_mux);
+    const int64_t t = esp_timer_get_time(); while (s_http_busy && esp_timer_get_time() - t < 20000000LL) vTaskDelay(pdMS_TO_TICKS(20));
+    *ms = (int)((esp_timer_get_time() - t) / 1000); *estado = s_http_status;
+    return s_http_busy ? -101 : s_http_ready ? (int)s_http_len : -1;
 }
 
-/* ---- Sonda periódica de salida real a Internet (TCP 1.1.1.1:53) ---- */
+/* ---- Sonda periÃ³dica de salida real a Internet (TCP 1.1.1.1:53) ---- */
 static bool probe_internet_once(void)
 {
     link_wifi_status_t wst;
@@ -387,8 +406,7 @@ bool link_net_handle_bus_frame(const uint8_t *f, int len)
             s_http_url[cur_l + add_l] = '\0';
         }
         if (is_last && !s_http_busy) {
-            s_http_busy = true;
-            xTaskCreatePinnedToCore(net_http_worker_task, "net_http", 6144, NULL, 3, NULL, 0);
+            http_lanza();
         }
         xSemaphoreGive(s_net_mux);
         rsp[0] = is_last ? LB_ST_WAIT : LB_ST_OK;

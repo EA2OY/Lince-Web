@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * LINCE-Link (ESP32-S3) — Consola CLI completa de auditoría por USB-UART (115200 8N1)
+ * LINCE-Link (ESP32-S3) â€” Consola CLI completa de auditorÃ­a por USB-UART (115200 8N1)
  * y por WiFi TCP (puerto 23).
  */
 #include "link_cli.h"
+#include "usbh_core.h"
+#include "usbh_hub.h"
 #include "link_transport.h"
 #include "link_wifi.h"
 #include "link_hid.h"
@@ -10,6 +12,10 @@
 #include "link_cluster.h"
 #include "link_web.h"
 #include "link_remote.h"
+#include "link_rtlsdr.h"
+#include "link_sdr_bus.h"
+#include "link_net.h"
+#include "link_radio.h"
 #include "lincebus_client.h"
 
 #include <stdio.h>
@@ -211,8 +217,18 @@ static void cmd_wifi(int argc, char **argv)
 }
 
 /* ---- Comandos USB ---- */
+/* usb corta N [ms]: hace como si se desenchufara. 0, todo; 1 a 7, lo que cuelga de esa boca del hub. Para probar que vuelve solo */
+static void usb_corta(int boca, int ms)
+{
+    struct usbh_hub *const r = &g_usbhost_bus[0].hcd.roothub, *h = r;
+    if (boca) { struct usbh_hubport *p = &r->child[0]; h = p->connected ? (struct usbh_hub *)p->config.intf[0].priv : NULL; if (!h || !p->config.intf[0].class_driver || strcmp(p->config.intf[0].class_driver->driver_name, "hub") || boca > h->nports) { outf("No hay hub o no tiene esa boca\n"); return; } }
+    const uint8_t b = (uint8_t)(boca ? boca : 1);
+    int a = usbh_hub_clear_feature(h, b, HUB_PORT_FEATURE_POWER); vTaskDelay(pdMS_TO_TICKS(ms)); int c = usbh_hub_set_feature(h, b, HUB_PORT_FEATURE_POWER);
+    outf("Corte de %d ms: %d %d\n", ms, a, c);
+}
 static void cmd_usb(int argc, char **argv)
 {
+    if (argc >= 3 && strcmp(argv[1], "corta") == 0) { const int ms = argc >= 4 ? atoi(argv[3]) : 1000; usb_corta(atoi(argv[2]), ms < 20 ? 20 : ms > 20000 ? 20000 : ms); return; }
     if (argc >= 2 && strcmp(argv[1], "ls") == 0) {
         link_usb_print_devices();
         return;
@@ -228,6 +244,11 @@ static void cmd_usb(int argc, char **argv)
     }
     outf("Contadores:     TX=%" PRIu32 " B  RX=%" PRIu32 " B  drops=%" PRIu32 "  conn=%" PRIu32 "  disc=%" PRIu32 "\n",
          st.tx_bytes, st.rx_bytes, st.rx_drops, st.connect_count, st.disconnect_count);
+    extern volatile uint32_t lince_usb_vuelta, lince_usb_otra, lince_usb_falla, lince_usb_apagon;
+    outf("Puerto:         HPRT=%08lX  vueltas=%lu  reintentos=%lu  sin respuesta=%lu  lecturas relanzadas=%lu  apagones=%lu\n", (unsigned long)*(volatile uint32_t *)0x60080440, (unsigned long)lince_usb_vuelta, (unsigned long)lince_usb_otra, (unsigned long)lince_usb_falla, (unsigned long)st.relanza, (unsigned long)lince_usb_apagon);
+    extern uint32_t lince_usb_to[8]; const uint32_t *const t = lince_usb_to;
+    outf("Sin respuesta:  %lu  HCCHAR=%08lX HCINT=%08lX HCTSIZ=%08lX HNPTXSTS=%08lX fase=%lX INTMSK=%08lX HAINTMSK=%08lX\n", (unsigned long)t[0], (unsigned long)t[1], (unsigned long)t[2], (unsigned long)t[3], (unsigned long)t[4], (unsigned long)t[5], (unsigned long)t[6], (unsigned long)t[7]);
+    for (int i = 0; i < 8; i++) { volatile uint32_t *const h = (volatile uint32_t *)(0x60080500 + 0x20 * i); const uint32_t c = h[0]; outf("  canal %d: %s aparato %u punto %02X  HCCHAR=%08lX HCINT=%08lX HCTSIZ=%08lX\n", i, c >> 31 ? "en marcha" : "parado   ", (unsigned)(c >> 22 & 127), (unsigned)((c >> 11 & 15) | (c >> 15 & 1) << 7), (unsigned long)c, (unsigned long)h[2], (unsigned long)h[4]); }
     if (!st.vcp_connected) {
         outf("Pista: usa 'usb ls' para ver si el hub/CP2102 de la IC-7300 enumera (requiere 5V en VBUS OTG).\n");
     }
@@ -423,6 +444,14 @@ static void cmd_lb(int argc, char **argv)
             if (st == LB_ST_EOF) break;
             if (st == LB_ST_OK) outf("  [%2u] %s\n", i, name);
         }
+    } else if (strcmp(argv[1], "abre") == 0 && argc >= 3) {
+        uint8_t st = 0; const int rc = lb_app_open(c, (uint8_t)atoi(argv[2]), &st); outf("ABRE -> %s, estado %u\n", lb_rc_str(rc), st);
+    } else if (strcmp(argv[1], "cierra") == 0) {
+        uint8_t st = 0; const int rc = lb_app_exit(c, &st); outf("CIERRA -> %s, estado %u\n", lb_rc_str(rc), st);
+    } else if (strcmp(argv[1], "toca") == 0 && argc >= 4) {
+        uint8_t pl[6], rsp[16]; int rl = 0, rc = 0;
+        for (int k = 0; k < 3; k++) { lb_build_mouse_payload(pl, atoi(argv[2]), atoi(argv[3]), k == 1, 0); rc = lb_request(c, LB_ORD_MOUSE, pl, 6, rsp, &rl, false); vTaskDelay(pdMS_TO_TICKS(120)); }
+        outf("TOCA -> %s\n", lb_rc_str(rc));
     } else if (strcmp(argv[1], "stress") == 0) {
         uint32_t dur_s  = (argc >= 3) ? (uint32_t)strtoul(argv[2], NULL, 10) : 600u;
         uint32_t period = (argc >= 4) ? (uint32_t)strtoul(argv[3], NULL, 10) : 1000u;
@@ -703,6 +732,30 @@ static void cmd_remote(int argc, char **argv)
          (m & 1) ? "ON" : "OFF", (m & 2) ? "ON" : "OFF", (m & 4) ? "ON" : "OFF");
 }
 
+static void cmd_sdr(void)
+{
+    link_rtlsdr_status_t s; link_rtlsdr_get_status(&s);
+    link_sdr_bus_cuenta_t c; link_sdr_bus_cuenta(&c); radio_estado_t r; link_radio_estado(&r);
+    outf("Receptor: %s%s  %" PRIu32 " Hz  modo %u  %" PRIu32 " S/s  llegan %" PRIu32 " KB/s  fallos %" PRIu32 "  cuentas %u%% (max %" PRIu32 " us)\n", s.connected ? "si" : "no", s.streaming ? ", en marcha" : "", s.freq_hz, s.demod, s.sample_rate, s.rx_kbps, s.drops, s.dsp_pct, s.dsp_max_us);
+    outf("Por el cable: calidad %u  tramas %" PRIu32 "  espectro %" PRIu32 "  recortadas %" PRIu32 "  en cola %" PRIu32 "  descodificador %u  sucesos %u\n", c.calidad, c.tramas, c.espectros, c.recortadas, c.en_cola, c.deco, c.sucesos);
+    outf("Radio de Internet: marcha %u  error %u  reserva %u%%  %u kbit/s  %s\n", r.marcha, r.err, r.reserva, r.kbps, r.titulo);
+}
+static void cmd_bus(int argc, char **argv)      /* bus 7C 01 45 53: una orden 70-7F como si la mandara la radio; la respuesta sale aqui */
+{
+    uint8_t d[64], r[64]; int n = 0; if (argc < 2) { outf("Uso: bus <orden> [octetos en hex]\n"); return; }
+    for (int i = 2; i < argc && n < 64; i++) d[n++] = (uint8_t)strtoul(argv[i], NULL, 16);
+    const int k = link_sdr_bus_prueba((uint8_t)strtoul(argv[1], NULL, 16), d, (uint8_t)n, r);
+    outf("RESP %d:", k); for (int i = 0; i < k; i++) outf(" %02X", r[i]);
+    outf("  "); for (int i = 0; i < k; i++) outf("%c", r[i] >= 32 && r[i] < 127 ? r[i] : '.');
+    outf("\n");
+}
+static void cmd_tareas(void)      /* la pila que le queda a cada tarea, en el peor momento */
+{
+    static const char *const N[] = { "civ_scope", "rtl_tcp", "sdr_bus", "lora", "rad_red", "rad_mp3", "httpd", "tiT", "link_cli", "usbh_hub", "esp_timer", "wifi" };
+    for (size_t i = 0; i < sizeof N / sizeof *N; i++) { TaskHandle_t t = xTaskGetHandle(N[i]); if (t) outf("%-10s %u\n", N[i], (unsigned)uxTaskGetStackHighWaterMark(t)); }
+    outf("SRAM %u  bloque mayor %u\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+}
+
 static void cmd_scope(int argc, char **argv)
 {
     if (argc >= 2 && (strcmp(argv[1], "on") == 0 || strcmp(argv[1], "off") == 0)) {
@@ -778,6 +831,7 @@ static void dispatch_line_locked(char *line)
     if (strcmp(argv[0], "help") == 0 || strcmp(argv[0], "?") == 0) cmd_help();
     else if (strcmp(argv[0], "sys") == 0)   cmd_sys(argc, argv);
     else if (strcmp(argv[0], "wifi") == 0 || strcmp(argv[0], "net") == 0) cmd_wifi(argc, argv);
+    else if (strcmp(argv[0], "pide") == 0 && argc > 1) { int st = 0, ms = 0; const int n = link_net_prueba(argv[1], &st, &ms); outf("PIDE: %d octetos, estado %d, %d ms. SRAM %u, bloque %u, minimo %u\n", n, st, ms, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)); }
     else if (strcmp(argv[0], "usb") == 0)   cmd_usb(argc, argv);
     else if (strcmp(argv[0], "hid") == 0)   cmd_hid(argc, argv);
     else if (strcmp(argv[0], "web") == 0)   cmd_web(argc, argv);
@@ -787,6 +841,9 @@ static void dispatch_line_locked(char *line)
     else if (strcmp(argv[0], "lb") == 0)    cmd_lb(argc, argv);
     else if (strcmp(argv[0], "civ") == 0)   cmd_civ(argc, argv);
     else if (strcmp(argv[0], "gpio") == 0)  cmd_gpio();
+    else if (strcmp(argv[0], "sdr") == 0)   cmd_sdr();
+    else if (strcmp(argv[0], "bus") == 0)   cmd_bus(argc, argv);
+    else if (strcmp(argv[0], "tareas") == 0) cmd_tareas();
     else if (strcmp(argv[0], "log") == 0)   cmd_log(argc, argv);
     else outf("Comando desconocido '%s'. Escribe 'help'.\n", argv[0]);
 }

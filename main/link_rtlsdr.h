@@ -53,6 +53,8 @@ typedef struct {
     uint32_t rx_kbps;
     uint32_t rx_bytes;
     uint32_t drops;
+    uint8_t  dsp_pct;         /* cuanto del tiempo se va en las cuentas */
+    uint32_t dsp_max_us;      /* el bloque que mas ha tardado */
     bool     tcp_client;
 } link_rtlsdr_status_t;
 
@@ -68,8 +70,17 @@ bool      link_rtlsdr_has_web_client(void);
 
 /* Hooks para puente LINCE-BUS SDR (0x70..0x79) */
 void      link_rtlsdr_touch_bus_active(void);
+void      link_rtlsdr_barrido(bool on);      /* midiendo a saltos: una medida limpia por cada frecuencia */
+/* El espectro seguido, para la radio: 30 por segundo, con aumento 0 a 3 (1, 2, 4 y 8 veces). false si no hay uno nuevo desde *cual */
+void link_rtlsdr_seguido(bool on, uint8_t aumento);
+bool link_rtlsdr_seguido_lee(uint32_t *cual, float out_db[256], float *ruido, uint32_t *hz, uint8_t *aumento);
+bool      link_rtlsdr_barrido_mide(uint32_t hz, float out_db[256], float *ruido);      /* true cuando la medida de hz ya esta */
+bool      link_rtlsdr_bus_active(void);      /* la radio lo ha usado en los ultimos 5 s */
 void      link_rtlsdr_set_bus_pcm_callback(link_rtlsdr_pcm_cb_t cb);
 void      link_rtlsdr_set_rds_callback(link_rtlsdr_rds_cb_t cb);
+typedef void (*link_rtlsdr_iq_cb_t)(const uint8_t *iq, size_t pares);
+void      link_rtlsdr_set_iq_callback(link_rtlsdr_iq_cb_t cb, bool sin_audio); /* las muestras crudas, para los descodificadores; sin_audio: no gastar en el sonido si no hay web */
+int8_t    link_rtlsdr_channel_db(void); /* lo mas fuerte dentro del filtro, dB */
 void      link_rtlsdr_get_fft_snapshot(float out_db[256], int8_t *out_sig_db, int8_t *out_noise_db);
 esp_err_t link_rtlsdr_set_deemph(uint8_t us); /* 0, 50 o 75 us */
 

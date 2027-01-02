@@ -19,6 +19,7 @@
 #include "link_web.h"
 #include "link_sys.h"
 #include "link_cli.h"
+#include "link_radio.h"
 
 static const char *TAG = "LINCE_LINK";
 
@@ -47,6 +48,7 @@ void app_main(void)
     ESP_ERROR_CHECK(link_rtlsdr_init());
     ESP_ERROR_CHECK(link_net_init());
     ESP_ERROR_CHECK(link_sdr_bus_init());
+    link_radio_init();
     ESP_ERROR_CHECK(link_remote_init());
     ESP_ERROR_CHECK(link_cluster_init());
     ESP_ERROR_CHECK(link_web_init());

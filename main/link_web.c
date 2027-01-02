@@ -50,14 +50,10 @@
 static const char *TAG = "LINK_WEB";
 #define NVS_WEB_NS "linceweb"
 
-extern const uint8_t index_html_start[] asm("_binary_index_html_start");
-extern const uint8_t index_html_end[]   asm("_binary_index_html_end");
-extern const uint8_t panel_html_start[] asm("_binary_panel_html_start");
-extern const uint8_t panel_html_end[]   asm("_binary_panel_html_end");
-extern const uint8_t extra_js_start[] asm("_binary_extra_js_start");
-extern const uint8_t extra_js_end[]   asm("_binary_extra_js_end");
-extern const uint8_t ingles_js_start[] asm("_binary_ingles_js_start");
-extern const uint8_t ingles_js_end[]   asm("_binary_ingles_js_end");
+extern const uint8_t index_gz_start[] asm("_binary_index_html_gz_start");
+extern const uint8_t index_gz_end[]   asm("_binary_index_html_gz_end");
+extern const uint8_t panel_gz_start[] asm("_binary_panel_html_gz_start");
+extern const uint8_t panel_gz_end[]   asm("_binary_panel_html_gz_end");
 
 #define DEFAULT_PASS "lince7300"
 static httpd_handle_t s_httpd = NULL;      /* http, puerto 80 */
@@ -531,25 +527,26 @@ static void on_scope_sweep(uint8_t center_mode, uint64_t start_hz, uint64_t end_
 }
 
 /* ---- GET / (SPA embebida en Flash) ---- */
-static esp_err_t h_panel(httpd_req_t *req)
+/* La página va comprimida y con su huella: si el navegador ya la tiene, no se manda otra vez */
+static esp_err_t manda_gz(httpd_req_t *req, const uint8_t *a, const uint8_t *b, char huella[14])
 {
-    size_t len = (size_t)(panel_html_end - panel_html_start);
-    if (len > 0 && panel_html_start[len - 1] == '\0') len--;
+    if (!huella[0]) {
+        uint32_t h = 2166136261u;
+        for (const uint8_t *p = a; p < b; p++) h = (h ^ *p) * 16777619u;
+        snprintf(huella, 14, "\"%08" PRIx32 "\"", h);
+    }
+    char tiene[32];
+    httpd_resp_set_hdr(req, "ETag", huella);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    if (httpd_req_get_hdr_value_str(req, "If-None-Match", tiene, sizeof tiene) == ESP_OK && strstr(tiene, huella)) {
+        httpd_resp_set_status(req, "304 Not Modified");
+        return httpd_resp_send(req, NULL, 0);
+    }
     httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-    return httpd_resp_send(req, (const char *)panel_html_start, (ssize_t)len);
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+    return httpd_resp_send(req, (const char *)a, (ssize_t)(b - a));
 }
-
-static esp_err_t h_js(httpd_req_t *req)
-{
-    bool x = req->user_ctx != NULL;
-    const uint8_t *a = x ? extra_js_start : ingles_js_start, *b = x ? extra_js_end : ingles_js_end;
-    size_t len = (size_t)(b - a);
-    if (len > 0 && a[len - 1] == '\0') len--;
-    httpd_resp_set_type(req, "text/javascript; charset=utf-8");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-    return httpd_resp_send(req, (const char *)a, (ssize_t)len);
-}
+static esp_err_t h_panel(httpd_req_t *req) { static char h[14]; return manda_gz(req, panel_gz_start, panel_gz_end, h); }
 
 static esp_err_t h_manifest(httpd_req_t *req)
 {
@@ -567,14 +564,7 @@ static esp_err_t h_icono(httpd_req_t *req)
         "<path d='M8 70 L24 66 L34 30 L44 68 L54 50 L64 68 L74 20 L82 66 L92 70' fill='none' stroke='#3fc8ff' stroke-width='6' stroke-linejoin='round'/></svg>");
 }
 
-static esp_err_t h_index(httpd_req_t *req)
-{
-    size_t len = (size_t)(index_html_end - index_html_start);
-    if (len > 0 && index_html_start[len - 1] == '\0') len--;
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-    return httpd_resp_send(req, (const char *)index_html_start, (ssize_t)len);
-}
+static esp_err_t h_index(httpd_req_t *req) { static char h[14]; return manda_gz(req, index_gz_start, index_gz_end, h); }
 
 /* ---- POST /api/login (y logout) ---- */
 static esp_err_t h_login(httpd_req_t *req)
@@ -1961,7 +1951,9 @@ static esp_err_t h_sdr_tune(httpd_req_t *req)
     cJSON *j = read_json_body(req);
     cJSON *res = cJSON_CreateObject();
     bool ok = false;
-    if (j) {
+    if (j && cJSON_IsTrue(cJSON_GetObjectItem(j, "auto")) && link_rtlsdr_bus_active()) {
+        cJSON_Delete(j); ok = true;      /* la pagina se ha vuelto a conectar y la radio esta usando el receptor: no se toca */
+    } else if (j) {
         const cJSON *v;
         if ((v = cJSON_GetObjectItem(j, "ppm")) && cJSON_IsNumber(v))    { link_rtlsdr_set_ppm((int32_t)v->valueint); ok = true; }
         if ((v = cJSON_GetObjectItem(j, "offset")) && cJSON_IsNumber(v)) { link_rtlsdr_set_offset((int32_t)v->valuedouble); ok = true; }
@@ -2346,8 +2338,6 @@ esp_err_t link_web_init(void)
         { "/api/cli",              HTTP_POST, h_cli,              NULL, false, false, NULL },
         { "/api/config",           HTTP_POST, h_config,           NULL, false, false, NULL },
         { "/panel",                HTTP_GET,  h_panel,            NULL, false, false, NULL },
-        { "/extra.js",             HTTP_GET,  h_js,               (void *)1, false, false, NULL },
-        { "/ingles.js",            HTTP_GET,  h_js,               NULL, false, false, NULL },
         { "/manifest.json",        HTTP_GET,  h_manifest,         NULL, false, false, NULL },
         { "/icono.svg",            HTTP_GET,  h_icono,            NULL, false, false, NULL },
         { "/api/sys/log",          HTTP_GET,  h_sys_log,          NULL, false, false, NULL },

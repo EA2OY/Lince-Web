@@ -25,6 +25,7 @@ enum {
     LB_ORD_SDR_AUDIO      = 0x79,
     LB_ORD_RADIO_PLAY     = 0x7A,
     LB_ORD_RADIO_STATE    = 0x7B,
+    LB_ORD_SDR_FLUJO      = 0x7E,
     LB_ORD_RADIO_FIND     = 0x7C,
     LB_ORD_RADIO_ROW      = 0x7D,
 };
@@ -37,6 +38,16 @@ bool      link_sdr_bus_handle_frame(uint8_t ord, uint8_t seq, const uint8_t *d, 
 /* Inserta un evento decodificado con CRC válido en la cola FIFO (últimos 32) para 0x74. */
 void      link_sdr_bus_push_event(uint8_t type, int8_t sig_dbm, int8_t snr_qdb,
                                   int16_t err_10hz, const uint8_t *payload, uint8_t len);
+
+/* Sonido de la radio de Internet, mono, a hz muestras por segundo. Espera su sitio; false si gen ya no es g */
+bool      link_sdr_bus_pcm(const int16_t *pcm, int n, uint32_t hz, const volatile uint32_t *gen, uint32_t g);
+
+/* Una orden como si viniera de la radio, con la respuesta en r (64 octetos) y no por el cable. Devuelve cuantos */
+int       link_sdr_bus_prueba(uint8_t ord, const uint8_t *d, uint8_t n, uint8_t *r);
+
+/* Cuentas para la consola (orden sdr) */
+typedef struct { uint32_t tramas, espectros, recortadas, en_cola, fuente_radio; uint8_t calidad, deco; uint16_t sucesos; } link_sdr_bus_cuenta_t;
+void      link_sdr_bus_cuenta(link_sdr_bus_cuenta_t *o);
 
 #ifdef __cplusplus
 }

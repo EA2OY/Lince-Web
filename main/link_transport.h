@@ -52,7 +52,7 @@ typedef struct {
     uint32_t    rx_bytes;
     uint32_t    rx_drops;
     uint32_t    connect_count;
-    uint32_t    disconnect_count;
+    uint32_t    disconnect_count;    uint32_t    relanza;
 } link_usb_status_t;
 
 esp_err_t link_transport_init(void);
@@ -157,6 +157,9 @@ int  link_civ_set_ptt_armed(bool on); /* Solo permite PTT ON si link_audio_is_tx
 bool link_civ_ptt_off_now(void);      /* sin esperar el turno del bus */
 bool link_civ_ptt_off_confirm(void);  /* true = la radio ha contestado FB */
 int  link_civ_send_raw(const uint8_t *frame, int len); /* Envío seguro (bloquea TX RF) */
+void link_civ_set_flujo(bool on);         /* hay espectro seguido por el bus: 13 ms entre tramas y menos preguntas a la radio */
+void link_civ_set_sound(bool on);         /* hay sonido por el bus: 13 ms entre tramas y casi sin preguntar a la radio */
+int64_t link_civ_last_tx_us(void);        /* cuando empezo la ultima trama mandada */
 
 #ifdef __cplusplus
 }

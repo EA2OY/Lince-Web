@@ -200,6 +200,13 @@ static uint8_t  s_sspc_pkt[14 + 256];
 static float    s_fft_re[256], s_fft_im[256], s_fft_avg[256];
 static float    s_hann256[256];
 static int64_t  s_last_spec_us = 0;
+/* Barrido: tras cada salto se tira un trozo (el sintonizador se asienta) y del siguiente sale una medida que no mezcla la anterior */
+static volatile bool     s_bar_on = false;
+static volatile uint32_t s_bar_hz = 0;      /* de que frecuencia es la medida; 0: ninguna */
+static volatile int      s_bar_tira = 1, s_tira = 0;
+static bool s_tras_salto, s_salto_avg;
+static float             s_bar_db[256], s_bar_ruido = -95.0f;
+static void sdr_fft256(float *re, float *im);
 
 /* ---- Decodificador RDS IEC 62106 ---- */
 static uint16_t rds_syndrome(uint32_t reg26)
@@ -342,12 +349,74 @@ static volatile int8_t      s_last_sig_db = -95;
 static volatile int8_t      s_last_noise_db = -95;
 static volatile uint8_t     s_deemph_us = 50;
 
+static link_rtlsdr_iq_cb_t   s_iq_cb = NULL;
+static volatile bool         s_iq_solo = false;
+static volatile int8_t       s_chan_db = -95;
+
+void link_rtlsdr_set_iq_callback(link_rtlsdr_iq_cb_t cb, bool sin_audio) { s_iq_solo = cb && sin_audio; s_iq_cb = cb; }
+int8_t link_rtlsdr_channel_db(void) { return s_chan_db; }
+
 static inline bool sdr_bus_is_active(void)
 {
     int64_t t = s_bus_last_us;
     return (t > 0) && ((esp_timer_get_time() - t) < 5000000LL);
 }
 
+void link_rtlsdr_barrido(bool on) { if (on != s_bar_on) { s_bar_hz = 0; s_bar_on = on; } }
+/* ---- El espectro seguido ---- */
+static volatile bool     s_seg_on = false;
+static volatile uint8_t  s_seg_aum = 0;
+static volatile uint32_t s_seg_n = 0;
+static volatile uint32_t s_seg_hz = 0;
+static volatile uint8_t  s_seg_de = 0;
+static volatile float    s_seg_ruido = -95.0f;
+static float            *s_seg_db = NULL, *s_seg_h = NULL;      /* en PSRAM */
+void link_rtlsdr_seguido(bool on, uint8_t aumento)
+{
+    if (on && !s_seg_db) { s_seg_h = heap_caps_malloc(192 * sizeof(float), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); s_seg_db = heap_caps_calloc(256, sizeof(float), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
+    s_seg_aum = aumento > 3 ? 3 : aumento; s_seg_on = on && s_seg_db && s_seg_h;
+}
+bool link_rtlsdr_seguido_lee(uint32_t *cual, float out_db[256], float *ruido, uint32_t *hz, uint8_t *aumento)
+{
+    const uint32_t n = s_seg_n; if (!s_seg_db || n == *cual || s_rtl.pend_freq) return false;
+    memcpy(out_db, s_seg_db, 256 * sizeof(float)); *ruido = s_seg_ruido; *hz = s_seg_hz; *aumento = s_seg_de; *cual = n; return true;
+}
+static void seg_mide(const uint8_t *iq, int pares, float dci, float dcq)
+{
+    static uint8_t hecho = 255; static uint32_t hz0; static uint8_t z0;
+    const uint8_t z = s_seg_aum; const int m = 1 << z, nh = 24 * m; const uint32_t hz = s_st.freq_hz;
+    if (z && hecho != z) {      /* el paso bajo para quedarse con el centro */
+        float s = 0; for (int k = 0; k < nh; k++) { const float u = (float)k - (float)(nh - 1) * .5f, x = 3.1415927f * u / (float)m, w = 6.2831853f * u / (float)nh; s_seg_h[k] = sinf(x) / x * (.54f + .46f * cosf(w)); s += s_seg_h[k]; }
+        for (int k = 0; k < nh; k++) s_seg_h[k] /= s;
+        hecho = z;
+    }
+    if (pares < 2048) return;
+    int N = z ? (pares - nh) / m : 256; if (N > 256) N = 256;      /* con 8 aumentos no llega a 256: lo que falta, ceros */
+    const int largo = z ? N * m + nh : 256;
+    const int veces = z || s_iq_cb ? 1 : 4; static float e[256]; memset(e, 0, sizeof e);      /* cuatro trozos: el ruido tiembla la mitad */
+    for (int v = 0; v < veces; v++) {
+        const uint8_t *q = iq + 2 * (veces > 1 ? v * ((pares - 256) / 3) : pares - largo);
+        if (!z) for (int n = 0; n < 256; n++) { s_fft_re[n] = (s_u8_lut[q[n * 2]] - dci) * s_hann256[n]; s_fft_im[n] = (s_u8_lut[q[n * 2 + 1]] - dcq) * s_hann256[n]; }
+        else for (int n = 0; n < 256; n++) {
+            if (n >= N) { s_fft_re[n] = s_fft_im[n] = 0; continue; }
+            const float w = s_hann256[N == 256 ? n : n * 255 / (N - 1)];
+            const uint8_t *p = q + 2 * n * m; float a = 0, b = 0;
+            for (int k = 0; k < nh; k++) { a += s_u8_lut[p[2 * k]] * s_seg_h[k]; b += s_u8_lut[p[2 * k + 1]] * s_seg_h[k]; }
+            s_fft_re[n] = (a - dci) * w; s_fft_im[n] = (b - dcq) * w;
+        }
+        sdr_fft256(s_fft_re, s_fft_im);
+        for (int k = 0; k < 256; k++) { const int i = (k + 128) & 255; e[k] += s_fft_re[i] * s_fft_re[i] + s_fft_im[i] * s_fft_im[i]; }
+    }
+    const float c = 1.0f / (16384.0f * (float)veces), g = hz != hz0 || z != z0 ? 1.0f : veces > 1 ? .7f : .5f; float fl = 0; hz0 = hz; z0 = z;
+    for (int k = 0; k < 256; k++) { const float d = 10.0f * log10f(e[k] * c + 1e-12f); s_seg_db[k] += (d - s_seg_db[k]) * g; if (k >= 16 && k < 240) fl += s_seg_db[k]; }
+    s_seg_ruido = fl * (1.0f / 224.0f); s_seg_hz = hz; s_seg_de = z; s_seg_n++;
+}
+bool link_rtlsdr_barrido_mide(uint32_t hz, float out_db[256], float *ruido)
+{
+    if (s_rtl.pend_freq || s_bar_hz != hz) return false;
+    memcpy(out_db, s_bar_db, sizeof s_bar_db); *ruido = s_bar_ruido; return true;
+}
+bool link_rtlsdr_bus_active(void) { return sdr_bus_is_active(); }
 void link_rtlsdr_touch_bus_active(void) { s_bus_last_us = esp_timer_get_time(); }
 void link_rtlsdr_set_bus_pcm_callback(link_rtlsdr_pcm_cb_t cb) { s_bus_pcm_cb = cb; }
 void link_rtlsdr_set_rds_callback(link_rtlsdr_rds_cb_t cb) { s_rds_cb = cb; }
@@ -389,6 +458,9 @@ static void sdr_dsp_process_block(const uint8_t *iq, size_t len)
     sdr_init_luts();
 
     const size_t pairs = len >> 1;
+    const link_rtlsdr_iq_cb_t iq_cb = s_iq_cb;
+    if (iq_cb) iq_cb(iq, pairs);
+    const bool sin_audio = s_iq_solo && s_ws_clients <= 0;
     const uint32_t sr = s_st.sample_rate ? s_st.sample_rate : 300000UL;
     const uint8_t dm = s_st.demod;
     int16_t *pcm = (int16_t *)(s_saud_pkt + 8);
@@ -403,7 +475,9 @@ static void sdr_dsp_process_block(const uint8_t *iq, size_t len)
     s_dc_q = s_dc_q * 0.90f + (mQ * (1.0f / 64.0f)) * 0.10f;
     const float dci = s_dc_i, dcq = s_dc_q;
 
-    if (dm == SDR_DEMOD_WFM) {
+    if (sin_audio) {
+        /* el descodificador ya tiene sus muestras */
+    } else if (dm == SDR_DEMOD_WFM) {
         /* Configurar oscilador recursivo 19 kHz (step de 2 muestras = 38 kHz de fase -> Nyquist > 57 kHz RDS!)
          * CERO llamadas a sinf/cosf dentro del bucle de 2048 muestras! */
         if (s_osc19_sr != sr) {
@@ -585,6 +659,28 @@ static void sdr_dsp_process_block(const uint8_t *iq, size_t len)
         if (s_rds_cb) s_rds_cb(s_rds_pi, s_rds_pty, s_rds_ps, s_rds_rt);
     }
 
+    if (s_bar_on) {
+        if (s_bar_tira > 0) { s_bar_tira--; return; }
+        if (s_bar_hz == s_st.freq_hz || len < 2048) return;
+        static float e[256]; memset(e, 0, sizeof e);
+        for (int v = 0; v < 4; v++) {
+            const uint8_t *q = iq + v * ((len / 4) & ~1u);
+            for (int n = 0; n < 256; n++) { s_fft_re[n] = (s_u8_lut[q[n * 2]] - dci) * s_hann256[n]; s_fft_im[n] = (s_u8_lut[q[n * 2 + 1]] - dcq) * s_hann256[n]; }
+            sdr_fft256(s_fft_re, s_fft_im);
+            for (int k = 0; k < 256; k++) { const int i = (k + 128) & 255; e[k] += s_fft_re[i] * s_fft_re[i] + s_fft_im[i] * s_fft_im[i]; }
+        }
+        float fl = 0;
+        for (int k = 0; k < 256; k++) { s_bar_db[k] = 10.0f * log10f(e[k] * (1.0f / 65536.0f) + 1e-12f); fl += s_bar_db[k]; }
+        s_bar_db[127] = s_bar_db[128] = s_bar_db[129] = 0.5f * (s_bar_db[126] + s_bar_db[130]);      /* el pico del centro es del receptor */
+        s_bar_ruido = fl * (1.0f / 256.0f); s_bar_hz = s_st.freq_hz;
+        return;
+    }
+
+    if (s_tira > 0) { s_tira--; s_tras_salto = true; return; }      /* los primeros trozos tras un salto aun son de la otra frecuencia */
+    if (s_tras_salto) { s_tras_salto = false; s_salto_avg = true; s_last_spec_us = 0; }
+    static int64_t seg_us;
+    if (s_seg_on && now - seg_us >= 32000LL) { seg_us = now; seg_mide(iq, (int)(len / 2), dci, dcq); }
+
     /* Espectro FFT 256-pt a ~18 fps ('SSPC') + Detector de ráfagas CSS LoRa ('SLRA') */
     if (now - s_last_spec_us >= 55000LL) {
         s_last_spec_us = now;
@@ -594,7 +690,7 @@ static void sdr_dsp_process_block(const uint8_t *iq, size_t len)
         }
         sdr_fft256(s_fft_re, s_fft_im);
         float pk = -120.0f, fl = 0.0f;
-        float inst_db[256];
+        static float inst_db[256];      /* en la pila no: esta tarea va justa */
         s_sspc_pkt[0] = 'S'; s_sspc_pkt[1] = 'S'; s_sspc_pkt[2] = 'P'; s_sspc_pkt[3] = 'C';
         uint32_t fhz = s_st.freq_hz;
         memcpy(s_sspc_pkt + 4, &fhz, 4);
@@ -604,16 +700,24 @@ static void sdr_dsp_process_block(const uint8_t *iq, size_t len)
             float mag = sqrtf(s_fft_re[idx]*s_fft_re[idx] + s_fft_im[idx]*s_fft_im[idx]) * (1.0f / 128.0f);
             float db = 20.0f * log10f(mag + 1e-6f);
             inst_db[k] = db;
-            s_fft_avg[k] = s_fft_avg[k] * 0.45f + db * 0.55f;
+            s_fft_avg[k] = s_salto_avg ? db : s_fft_avg[k] * 0.45f + db * 0.55f;
             if (db > pk) pk = db;
             fl += s_fft_avg[k];
             int v = (int)((s_fft_avg[k] + 100.0f) * 2.55f);
             if (v < 0) v = 0; else if (v > 255) v = 255;
             s_sspc_pkt[14 + k] = (uint8_t)v;
         }
+        s_salto_avg = false;
         float floor_db = fl * (1.0f / 256.0f);
         s_last_sig_db = (int8_t)pk;
         s_last_noise_db = (int8_t)floor_db;
+        {   /* dentro del filtro: lo que de verdad se esta escuchando */
+            int an = (int)((float)s_st.bw_hz * 128.0f / (float)sr + 0.5f);
+            if (an < 1) an = 1; else if (an > 112) an = 112;
+            float c = -120.0f;
+            for (int k = 128 - an; k <= 128 + an; k++) if (s_fft_avg[k] > c) c = s_fft_avg[k];
+            s_chan_db = (int8_t)c;
+        }
         s_sspc_pkt[12] = (uint8_t)(int8_t)pk;
         s_sspc_pkt[13] = (uint8_t)(int8_t)floor_db;
         if (s_ws_clients > 0 && s_ws_cb) s_ws_cb(s_sspc_pkt, sizeof(s_sspc_pkt));
@@ -653,7 +757,7 @@ static void sdr_dsp_process_block(const uint8_t *iq, size_t len)
                 memcpy(lpkt + 16, &d16, 2);
                 lpkt[18] = (uint8_t)(int8_t)snr2;
                 lpkt[19] = (uint8_t)(int8_t)s_lora_pk_db;
-                s_ws_cb(lpkt, sizeof(lpkt));
+                if (s_ws_clients > 0 && s_ws_cb) s_ws_cb(lpkt, sizeof(lpkt));
             }
         }
     }
@@ -880,6 +984,7 @@ static void rtl_apply_freq_hw(uint32_t nominal_hz)
     s_st.freq_hz  = nominal_hz;
     s_st.tuned_hz = thz;
     rds_reset_state();
+    s_bar_tira = 1; s_bar_hz = 0; s_tira = 3;
 }
 
 static void rtl_apply_ds_hw(uint8_t mode)
@@ -980,8 +1085,10 @@ static inline void rtl_submit_next_mps_isr(void)
         return;
     }
     uint8_t *dst = s_rtl.ring_bufs[s_rtl.cur_buf] + s_rtl.cur_off;
-    uint16_t ask = s_rtl.mps;
-    if (s_rtl.cur_off + ask > RTL_ACCUM_BYTES) ask = (uint16_t)(RTL_ACCUM_BYTES - s_rtl.cur_off);
+    /* Todo el bloque de una vez: el propio USB encadena los paquetes de 64 y repite si aun no hay datos.
+     * De paquete en paquete, con una interrupcion para cada uno, solo entraban 380 de los 500 KB/s */
+    uint16_t ask = (uint16_t)((RTL_ACCUM_BYTES - s_rtl.cur_off) & ~(RTL_MPS_BYTES - 1));
+    if (!ask) { s_rtl.cur_off = 0; ask = RTL_ACCUM_BYTES; }
 
     /* Preservar data_toggle del endpoint entre paquetes de 64 B! */
     uint8_t toggle = s_rtl.urb.data_toggle;
@@ -1002,8 +1109,10 @@ static void rtl_bulk_in_cb(void *arg, int nbytes)
         return;
     }
     BaseType_t woken = pdFALSE;
+    static uint8_t mal;      /* errores seguidos: el aparato se ha ido. Insistir desde aqui no dejaba correr a nadie mas */
 
     if (nbytes > 0) {
+        mal = 0;
         /* Alineación estricta par I/Q */
         uint16_t got = (uint16_t)(nbytes & ~1);
         s_rtl.cur_off = (uint16_t)(s_rtl.cur_off + got);
@@ -1026,6 +1135,7 @@ static void rtl_bulk_in_cb(void *arg, int nbytes)
         return;
     } else {
         s_st.drops++;
+        if (++mal > 8) { mal = 0; s_rtl.urb_busy = false; return; }      /* la tarea lo vuelve a intentar a los 40 ms */
     }
 
     rtl_submit_next_mps_isr();
@@ -1215,13 +1325,14 @@ static void rtl_tcp_task(void *arg)
 
     uint32_t rate_acc = 0;
     int64_t  rate_t0  = esp_timer_get_time();
+    uint32_t dsp_acc = 0, dsp_max = 0;
 
     for (;;) {
         rtl_process_pending();
 
         if (s_rtl.tcp_fd < 0) {
             fd_set rfds; FD_ZERO(&rfds); FD_SET(lfd, &rfds);
-            bool idle = (s_ws_clients <= 0);
+            bool idle = (s_ws_clients <= 0) && !sdr_bus_is_active();      /* con la radio escuchando tampoco se espera: se perdian nueve de cada diez bloques */
             struct timeval tv = { .tv_sec = 0, .tv_usec = idle ? 60000 : 0 };
             if (select(lfd + 1, &rfds, NULL, NULL, &tv) > 0) {
                 int c = accept(lfd, NULL, NULL);
@@ -1284,13 +1395,17 @@ static void rtl_tcp_task(void *arg)
                 }
             }
             if ((s_ws_clients > 0 && s_ws_cb) || sdr_bus_is_active()) {
+                const int64_t c0 = esp_timer_get_time();
                 sdr_dsp_process_block(ptr, alen);
+                const uint32_t c1 = (uint32_t)(esp_timer_get_time() - c0);
+                dsp_acc += c1; if (c1 > dsp_max) dsp_max = c1;
             }
             s_st.rx_bytes += alen;
             rate_acc += alen;
             int64_t now = esp_timer_get_time();
             if (now - rate_t0 >= 1000000LL) {
                 s_st.rx_kbps = (uint32_t)((rate_acc * 1000ULL) / (uint64_t)(now - rate_t0));
+                s_st.dsp_pct = (uint8_t)((dsp_acc * 100ULL) / (uint64_t)(now - rate_t0)); s_st.dsp_max_us = dsp_max; dsp_acc = dsp_max = 0;
                 rate_acc = 0; rate_t0 = now;
             }
         } else if (s_rtl.rx_streaming && !s_rtl.urb_busy) {
@@ -1354,6 +1469,7 @@ static int rtlsdr_disconnect(struct usbh_hubport *hport, uint8_t intf)
     s_rtl.connected    = false;
     s_rtl.rx_stopping  = true;
     s_rtl.rx_streaming = false;
+    if (s_rtl.urb.hcpriv) (void)usbh_kill_urb(&s_rtl.urb);      /* si no, se quedaba ocupado uno de los ocho canales del USB en cada desconexion */
     s_rtl.urb_busy     = false;
     if (s_rtl.rx_q) xQueueReset(s_rtl.rx_q);
     s_st.connected  = false;

@@ -18,6 +18,19 @@
 
 ---
 
+## Lo nuevo de la 0.9.3 beta
+
+- **Receptor RTL-SDR.** Enchúfalo al hub, junto a la radio. Se oye de 0,5 a 1766 MHz en la pestaña del receptor y en las apps de la 7300.
+- **Para las apps de [LINCE 7300](https://github.com/EA2OY/LINCE-7300) 0.9.3:** SDR, el panel con tres VFO, MESHTASTIC, MESHCORE, LORA APRS y RADIO MUNDO. Necesitan esta versión.
+- **Lee sin ordenador:** LoRa, APRS de 2 metros, barcos (AIS) y radiosondas. Solo recibe.
+- **Radios de Internet** en MP3, por el altavoz de la 7300.
+- **Los aparatos USB ya no se pierden.** Si la radio o el receptor se caen del hub, vuelven solos. La placa no se reinicia.
+- **La página se abre antes** y se lee mejor: textos cortos, en español y en inglés, y más cómoda en el móvil.
+
+Se actualiza por WiFi, desde `Placa y Memorias`. Si vienes de la 0.9.1 o anterior, hazlo por cable.
+
+**Probado en una IC-7300 real, sin transmitir:** el receptor, su sonido por la radio, RADIO MUNDO, la página y la recepción de LoRa (nodos de MESHTASTIC). **Sin probar con señales de verdad:** APRS, barcos y radiosondas. Con señales hechas en el ordenador, aciertan.
+
 ## Lo nuevo de la 0.9.2 beta
 
 - **La pantalla de la 7300 en el navegador:** abre `http://lince.local/panel`. Trae frecuencia, espectro, cascada, medidores, menús y dial. También va en el móvil.
@@ -87,7 +100,7 @@ Conecta una placa `ESP32-S3-N16R8` al puerto USB de la IC-7300 MK1 con [LINCE-73
 - **Audio USB full-duplex (`PCM2901`):** escucha la emisora en directo en el navegador (`16 kHz PCM16` sin compresión) con filtros DSP (`SSB/ESSB/CW/DIGI/Wide`), Audio AGC, Notch manual `-32 dB` y grabador `.WAV`.
 - **Estudio TX profesional:** ecualizador vocal de 3 bandas (`Standard/Local/DX/ESSB`), compresor, **Voice Keyer (DVK) de 4 bancos**, Roger Beep y monitor local sin RF.
 - **Suite Digital Web de 15 modos:** cascada AF `0–3000 Hz` en vivo para `FT8`, `FT4`, `FT2`, `JS8Call`, `WSPR`, `LQ8/4/2/16`, `CW`, `RTTY` (osciloscopio XY), `BPSK31/63/125` (constelación), `Feld-Hell`, `SSTV/WEFAX` (canvas `320×256` + Slant + PNG), `NAVTEX`, `APRS/Packet`, `Olivia/MFSK` y `FreeDV`.
-- **DX Cluster multi-fuente (10 fuentes) y propagación solar:** hasta 3 clusters Telnet simultáneos en el ESP32 (`DXFUN`, `URE`, `VE7CC`, `RBN`, `NC7J`, Custom) + `POTA`, `SOTA`, `WWFF`, `DXSummit`, `Spothole`, mapa mundial con terminador solar, balizas NCDXF/IARU y datos solares **NOAA SWPC** (`SFI`, `Kp`, `A`).
+- **DX Cluster multi-fuente y propagación solar:** hasta 3 clusters Telnet simultáneos en el ESP32 (`DXFUN`, `URE`, `VE7CC`, `RBN`, `NC7J`, Custom) + `POTA`, `SOTA`, `WWFF`, `Spothole`, mapa mundial con terminador solar, balizas NCDXF/IARU y datos solares **NOAA SWPC** (`SFI`, `Kp`, `A`).
 - **Libro de Guardia ADIF en la SD de la IC-7300:** escritura atómica en `LINCELOG.ADI` vía `LINCE-BUS`, entrada en una línea, detección de duplicados y soporte para 9 programas (`POTA`, `SOTA`, `WWFF`, `LLOTA`, `WWBOTA`, `IOTA`, `DME`, `DVGE`, `DCE`).
 - **Sincronización horaria NTP → IC-7300:** ajusta la fecha y hora de la emisora por SNTP con modo de precisión al segundo `:00` (`±50 ms` para FT8/WSPR).
 - **Periféricos USB HID para LINCE:** conecta ratón, teclado (ES/EN) y hasta 2 gamepads USB al hub para controlar las apps y juegos de LINCE.
@@ -159,6 +172,15 @@ Desde la 0.9.2, las siguientes versiones se ponen por WiFi. Baja `lince_link.bin
 
 **LINCE-Web** runs on an `ESP32-S3-N16R8 DevKitC-1` board connected to an **Icom IC-7300 MK1** with [LINCE-7300](https://github.com/EA2OY/LINCE-7300). It adds full remote operation and Internet access to the transceiver without a dedicated PC.
 
+### New in 0.9.3 beta
+- **RTL-SDR receiver.** Plug it into the hub next to the radio. It hears 0.5 to 1766 MHz, in the browser and in the apps of the 7300.
+- **For the apps of LINCE 7300 0.9.3:** SDR, the three-VFO panel, MESHTASTIC, MESHCORE, LORA APRS and WORLD RADIO need this version.
+- **It decodes with no computer:** LoRa, 2 m APRS, ships (AIS) and radiosondes. Receive only.
+- **Internet radio** in MP3, from the speaker of the 7300.
+- **USB devices come back by themselves** when they drop from the hub. The board does not restart.
+- **The page opens faster,** has shorter texts, and fits phones better.
+- **Tested on the air:** LoRa reception (MESHTASTIC nodes). **Not yet:** APRS, AIS and radiosondes. Signals made on a computer decode correctly.
+
 ### New in 0.9.2 beta
 - **Your 7300 screen in the browser:** open `http://lince.local/panel`. It also works on your phone.
 - **Update over WiFi,** HTTPS for the microphone, radio memories, settings backup, board log, and an English page.
@@ -173,7 +195,7 @@ Desde la 0.9.2, las siguientes versiones se ponen por WiFi. Baja `lince_link.bin
 - **Full-Duplex USB Audio (`PCM2901`):** Uncompressed `16 kHz PCM16` live RX audio in the browser with DSP filters (`SSB/ESSB/CW/DIGI/Wide`), Audio AGC, manual Notch, and `.WAV` recorder.
 - **Broadcast TX Console:** 3-band Voice EQ (`Standard/Local/DX/ESSB`), compressor, 4-bank **Voice Keyer (DVK)**, Roger Beep, local monitor without RF, 2-step TX arming interlock, **1.5 s Watchdog**, and configurable **TOT (`30–180 s`)**.
 - **15-Mode WebAudio Digital Suite:** Live `0–3000 Hz` AF waterfall for `FT8`, `FT4`, `FT2`, `JS8Call`, `WSPR`, `LQ8/4/2/16`, `CW`, `RTTY` (XY scope), `BPSK31/63/125` (constellation), `Feld-Hell`, `SSTV/WEFAX`, `NAVTEX`, `APRS/Packet`, `Olivia/MFSK`, and `FreeDV`.
-- **10-Source DX Cluster & Solar Monitor:** Up to 3 simultaneous Telnet clusters on the ESP32 (`DXFUN`, `URE`, `VE7CC`, `RBN`, `NC7J`, Custom) plus `POTA`, `SOTA`, `WWFF`, `DXSummit`, `Spothole`, greyline map, NCDXF beacons, and live **NOAA SWPC** solar data (`SFI`, `Kp`, `A`).
+- **Multi-Source DX Cluster & Solar Monitor:** Up to 3 simultaneous Telnet clusters on the ESP32 (`DXFUN`, `URE`, `VE7CC`, `RBN`, `NC7J`, Custom) plus `POTA`, `SOTA`, `WWFF`, `Spothole`, greyline map, NCDXF beacons, and live **NOAA SWPC** solar data (`SFI`, `Kp`, `A`).
 - **SD Logbook & NTP Sync:** Atomic ADIF writes to `LINCELOG.ADI` on the IC-7300 SD card (9 activation programs) and SNTP clock sync to the `:00` second (`±50 ms`).
 - **USB HID & Internet Bridge:** USB mouse, keyboard (ES/EN), and 2 gamepads for LINCE apps; `LINCE-BUS NET (0x50..0x56)` HTTPS/Reader/TCP Internet bridge for IC-7300 apps.
 - **Universal USB-Ethernet:** Native support for `ASIX AX88179/AX88178A`, `AX88772/B`, `Realtek RTL8152/8153`, `CDC-ECM`, `CDC-NCM`, and `RNDIS` with automatic DHCP.
