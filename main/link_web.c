@@ -154,41 +154,75 @@ static void on_audio_rx_frame(const uint8_t *pkt, size_t len)
     queue_both(aud_ws_send_work, &s_aud_ws_busy);
 }
 
-/* WebSocket dedicado /ws/sdr ('SAUD' 644 B PCM16 @ 16kHz + 'SSPC' 270 B FFT @ 15fps -> ~35 KB/s!) */
+/* WebSocket dedicado /ws/sdr ('SAUD' 648 B PCM16 @ 16kHz + 'SSPC' 270 B + 'SRDS' 80 B + 'SLRA' 20 B)
+ * Cola circular de 16 tramas (320 ms) sin bloqueo para que 'SSPC' NUNCA descarte paquetes 'SAUD' de audio! */
+#define SDR_WS_RING_SLOTS 16
 static httpd_handle_t s_sdr_ws_hd = NULL;
 static int            s_sdr_ws_fd = -1;
-static uint8_t        s_sdr_ws_pkt[700];
-static size_t         s_sdr_ws_len  = 0;
+static uint8_t        s_sdr_ws_ring[SDR_WS_RING_SLOTS][664];
+static uint16_t       s_sdr_ws_rlen[SDR_WS_RING_SLOTS];
+static volatile uint8_t s_sdr_ws_w = 0;
+static volatile uint8_t s_sdr_ws_r = 0;
 static volatile bool  s_sdr_ws_busy = false;
 static uint8_t        s_sdr_ws_err  = 0;
 
 static void sdr_ws_send_work(void *arg)
 {
     (void)arg;
-    if (!s_sdr_ws_hd || s_sdr_ws_fd < 0 || s_sdr_ws_len == 0) { s_sdr_ws_busy = false; return; }
-    httpd_ws_frame_t pkt = {
-        .final   = true,
-        .type    = HTTPD_WS_TYPE_BINARY,
-        .payload = s_sdr_ws_pkt,
-        .len     = s_sdr_ws_len,
-    };
-    if (httpd_ws_get_fd_info(s_sdr_ws_hd, s_sdr_ws_fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
-        if (++s_sdr_ws_err > 8) { s_sdr_ws_fd = -1; s_sdr_ws_err = 0; link_rtlsdr_set_ws_clients(0); }
-    } else if (httpd_ws_send_frame_async(s_sdr_ws_hd, s_sdr_ws_fd, &pkt) == ESP_OK) {
-        s_sdr_ws_err = 0;
-    } else if (++s_sdr_ws_err > 5) {
-        s_sdr_ws_fd = -1; s_sdr_ws_err = 0; link_rtlsdr_set_ws_clients(0);
+    while (s_sdr_ws_r != s_sdr_ws_w) {
+        if (!s_sdr_ws_hd || s_sdr_ws_fd < 0) {
+            s_sdr_ws_r = s_sdr_ws_w;
+            break;
+        }
+        uint8_t idx = s_sdr_ws_r;
+        uint16_t plen = s_sdr_ws_rlen[idx];
+        s_sdr_ws_r = (uint8_t)((idx + 1) & (SDR_WS_RING_SLOTS - 1));
+        if (plen == 0) continue;
+
+        httpd_ws_frame_t pkt = {
+            .final   = true,
+            .type    = HTTPD_WS_TYPE_BINARY,
+            .payload = s_sdr_ws_ring[idx],
+            .len     = plen,
+        };
+        if (httpd_ws_get_fd_info(s_sdr_ws_hd, s_sdr_ws_fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
+            if (++s_sdr_ws_err > 8) {
+                s_sdr_ws_fd = -1; s_sdr_ws_err = 0; s_sdr_ws_r = s_sdr_ws_w;
+                link_rtlsdr_set_ws_clients(0);
+                break;
+            }
+        } else if (httpd_ws_send_frame_async(s_sdr_ws_hd, s_sdr_ws_fd, &pkt) == ESP_OK) {
+            s_sdr_ws_err = 0;
+        } else if (++s_sdr_ws_err > 5) {
+            s_sdr_ws_fd = -1; s_sdr_ws_err = 0; s_sdr_ws_r = s_sdr_ws_w;
+            link_rtlsdr_set_ws_clients(0);
+            break;
+        }
     }
     s_sdr_ws_busy = false;
+    if (s_sdr_ws_r != s_sdr_ws_w && s_sdr_ws_hd && s_sdr_ws_fd >= 0 && !s_sdr_ws_busy) {
+        s_sdr_ws_busy = true;
+        if (httpd_queue_work(s_sdr_ws_hd, sdr_ws_send_work, NULL) != ESP_OK) s_sdr_ws_busy = false;
+    }
 }
 
 static void on_sdr_iq_frame(const uint8_t *iq, size_t len)
 {
-    if (!s_sdr_ws_hd || s_sdr_ws_fd < 0 || !iq || len == 0 || len > sizeof(s_sdr_ws_pkt) || s_sdr_ws_busy) return;
-    memcpy(s_sdr_ws_pkt, iq, len);
-    s_sdr_ws_len = len;
-    s_sdr_ws_busy = true;
-    if (httpd_queue_work(s_sdr_ws_hd, sdr_ws_send_work, NULL) != ESP_OK) s_sdr_ws_busy = false;
+    if (!s_sdr_ws_hd || s_sdr_ws_fd < 0 || !iq || len == 0 || len > sizeof(s_sdr_ws_ring[0])) return;
+    uint8_t w = s_sdr_ws_w;
+    uint8_t nxt = (uint8_t)((w + 1) & (SDR_WS_RING_SLOTS - 1));
+    if (nxt == s_sdr_ws_r) {
+        /* Si la cola se llena por hipo WiFi, si el nuevo es SAUD pisamos SSPC o avanzamos r */
+        if (len >= 4 && iq[0] == 'S' && iq[1] == 'S') return;
+        s_sdr_ws_r = (uint8_t)((s_sdr_ws_r + 1) & (SDR_WS_RING_SLOTS - 1));
+    }
+    memcpy(s_sdr_ws_ring[w], iq, len);
+    s_sdr_ws_rlen[w] = (uint16_t)len;
+    s_sdr_ws_w = nxt;
+    if (!s_sdr_ws_busy) {
+        s_sdr_ws_busy = true;
+        if (httpd_queue_work(s_sdr_ws_hd, sdr_ws_send_work, NULL) != ESP_OK) s_sdr_ws_busy = false;
+    }
 }
 
 static esp_err_t h_ws_sdr(httpd_req_t *req)
@@ -197,6 +231,7 @@ static esp_err_t h_ws_sdr(httpd_req_t *req)
         s_sdr_ws_hd = req->handle;
         s_sdr_ws_fd = httpd_req_to_sockfd(req);
         s_sdr_ws_err = 0;
+        s_sdr_ws_r = s_sdr_ws_w;
         link_rtlsdr_set_ws_clients(1);
         return ESP_OK;
     }
@@ -824,10 +859,18 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddBoolToObject(sd, "stream", sdrst.streaming);
     cJSON_AddBoolToObject(sd, "r820t", sdrst.tuner_r820t);
     cJSON_AddBoolToObject(sd, "bias_t", sdrst.bias_t);
+    cJSON_AddBoolToObject(sd, "stereo", sdrst.wfm_stereo);
+    cJSON_AddNumberToObject(sd, "pilot", sdrst.wfm_pilot_lvl);
     cJSON_AddNumberToObject(sd, "ds", sdrst.direct_sampling);
+    cJSON_AddNumberToObject(sd, "demod", sdrst.demod);
     cJSON_AddNumberToObject(sd, "freq", sdrst.freq_hz);
+    cJSON_AddNumberToObject(sd, "tuned", sdrst.tuned_hz);
     cJSON_AddNumberToObject(sd, "rate", sdrst.sample_rate);
+    cJSON_AddNumberToObject(sd, "bw", sdrst.bw_hz);
+    cJSON_AddNumberToObject(sd, "aud_rate", sdrst.audio_rate_hz);
     cJSON_AddNumberToObject(sd, "gain", sdrst.gain_tenth_db);
+    cJSON_AddNumberToObject(sd, "ppm", sdrst.ppm);
+    cJSON_AddNumberToObject(sd, "offset", sdrst.offset_hz);
     cJSON_AddNumberToObject(sd, "kbps", sdrst.rx_kbps);
     cJSON_AddNumberToObject(sd, "drops", sdrst.drops);
     cJSON_AddBoolToObject(sd, "tcp_cli", sdrst.tcp_client);
@@ -1920,18 +1963,27 @@ static esp_err_t h_sdr_tune(httpd_req_t *req)
     bool ok = false;
     if (j) {
         const cJSON *v;
-        if ((v = cJSON_GetObjectItem(j, "ds")) && cJSON_IsNumber(v)) { link_rtlsdr_set_direct_sampling((uint8_t)v->valueint); ok = true; }
-        if ((v = cJSON_GetObjectItem(j, "rate")) && cJSON_IsNumber(v)) { link_rtlsdr_set_sample_rate((uint32_t)v->valuedouble); ok = true; }
-        if ((v = cJSON_GetObjectItem(j, "freq")) && cJSON_IsNumber(v)) { ok = (link_rtlsdr_set_freq((uint32_t)v->valuedouble) == ESP_OK); }
-        if ((v = cJSON_GetObjectItem(j, "gain")) && cJSON_IsNumber(v)) { link_rtlsdr_set_gain((int32_t)v->valueint); ok = true; }
-        if ((v = cJSON_GetObjectItem(j, "bias_t")) && cJSON_IsBool(v)) { link_rtlsdr_set_bias_t(cJSON_IsTrue(v)); ok = true; }
-        if ((v = cJSON_GetObjectItem(j, "demod")) && cJSON_IsNumber(v)) { link_rtlsdr_set_demod((uint8_t)v->valueint); ok = true; }
+        if ((v = cJSON_GetObjectItem(j, "ppm")) && cJSON_IsNumber(v))    { link_rtlsdr_set_ppm((int32_t)v->valueint); ok = true; }
+        if ((v = cJSON_GetObjectItem(j, "offset")) && cJSON_IsNumber(v)) { link_rtlsdr_set_offset((int32_t)v->valuedouble); ok = true; }
+        if ((v = cJSON_GetObjectItem(j, "ds")) && cJSON_IsNumber(v))     { link_rtlsdr_set_direct_sampling((uint8_t)v->valueint); ok = true; }
+        if ((v = cJSON_GetObjectItem(j, "rate")) && cJSON_IsNumber(v))   { link_rtlsdr_set_sample_rate((uint32_t)v->valuedouble); ok = true; }
+        if ((v = cJSON_GetObjectItem(j, "demod")) && cJSON_IsNumber(v))  { link_rtlsdr_set_demod((uint8_t)v->valueint); ok = true; }
+        if ((v = cJSON_GetObjectItem(j, "bw")) && cJSON_IsNumber(v))     { link_rtlsdr_set_bw((uint32_t)v->valuedouble); ok = true; }
+        if ((v = cJSON_GetObjectItem(j, "freq")) && cJSON_IsNumber(v))   { ok = (link_rtlsdr_set_freq((uint32_t)v->valuedouble) == ESP_OK) || ok; }
+        if ((v = cJSON_GetObjectItem(j, "gain")) && cJSON_IsNumber(v))   { link_rtlsdr_set_gain((int32_t)v->valueint); ok = true; }
+        if ((v = cJSON_GetObjectItem(j, "bias_t")) && cJSON_IsBool(v))   { link_rtlsdr_set_bias_t(cJSON_IsTrue(v)); ok = true; }
         cJSON_Delete(j);
     }
     link_rtlsdr_status_t st; link_rtlsdr_get_status(&st);
     cJSON_AddBoolToObject(res, "ok", ok);
     cJSON_AddNumberToObject(res, "freq", st.freq_hz);
+    cJSON_AddNumberToObject(res, "tuned", st.tuned_hz);
     cJSON_AddNumberToObject(res, "rate", st.sample_rate);
+    cJSON_AddNumberToObject(res, "bw", st.bw_hz);
+    cJSON_AddNumberToObject(res, "demod", st.demod);
+    cJSON_AddNumberToObject(res, "gain", st.gain_tenth_db);
+    cJSON_AddNumberToObject(res, "ppm", st.ppm);
+    cJSON_AddNumberToObject(res, "offset", st.offset_hz);
     cJSON_AddBoolToObject(res, "bias_t", st.bias_t);
     cJSON_AddNumberToObject(res, "ds", st.direct_sampling);
     return send_json_obj(req, res);
@@ -2196,6 +2248,10 @@ static void on_sock_close(httpd_handle_t hd, int fd)
     (void)hd;
     aud_ws_del(fd);
     ws_del_fd(fd);
+    if (fd >= 0 && fd == s_sdr_ws_fd) {
+        s_sdr_ws_fd = -1;
+        link_rtlsdr_set_ws_clients(0);
+    }
     close(fd);
 }
 

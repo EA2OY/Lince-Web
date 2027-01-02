@@ -4,11 +4,13 @@
  *
  * Diseñado para convivir con la IC-7300 (CP2102 + PCM2901) en el bus USB 1.1 Full-Speed del ESP32-S3:
  *  - Tasa recomendada: 250 kSPS (500 KB/s I/Q 8-bit) o 300 kSPS máx.
+ *  - Doble URB Bulk IN ping-pong en ISR (0 huecos entre tramas USB -> audio FM cristalino).
  *  - 0 tráfico USB Bulk IN cuando no hay cliente activo (reposo limpio).
  */
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 
@@ -34,14 +36,20 @@ typedef struct {
     bool     streaming;
     bool     tuner_r820t;
     bool     bias_t;
+    bool     wfm_stereo;
     uint8_t  direct_sampling; /* 0=off, 1=I-ADC, 2=Q-ADC (RTL-SDR Blog V3 HF) */
     uint8_t  demod;           /* link_rtlsdr_demod_t */
+    uint8_t  wfm_pilot_lvl;   /* 0..100 nivel piloto 19 kHz FM estéreo */
     uint16_t vid;
     uint16_t pid;
-    uint32_t freq_hz;
+    uint32_t freq_hz;         /* frecuencia nominal pedida por el usuario */
+    uint32_t tuned_hz;        /* frecuencia efectiva aplicada con PPM + offset_hz */
     uint32_t sample_rate;
+    uint32_t bw_hz;           /* ancho de filtro DSP seleccionado */
+    uint16_t audio_rate_hz;   /* tasa real PCM16 enviada en 'SAUD' (ej. 16000 Hz) */
     int32_t  gain_tenth_db;   /* -1 = AGC auto */
-    int32_t  ppm;
+    int32_t  ppm;             /* corrección cristal TCXO en ppm (-150..+150) */
+    int32_t  offset_hz;       /* offset fino o transverter/upconverter en Hz */
     uint32_t rx_kbps;
     uint32_t rx_bytes;
     uint32_t drops;
@@ -62,6 +70,9 @@ esp_err_t link_rtlsdr_set_bias_t(bool on);
 esp_err_t link_rtlsdr_set_direct_sampling(uint8_t mode);
 esp_err_t link_rtlsdr_set_gain(int32_t tenth_db);
 esp_err_t link_rtlsdr_set_demod(uint8_t demod);
+esp_err_t link_rtlsdr_set_bw(uint32_t bw_hz);
+esp_err_t link_rtlsdr_set_ppm(int32_t ppm);
+esp_err_t link_rtlsdr_set_offset(int32_t offset_hz);
 
 #ifdef __cplusplus
 }
